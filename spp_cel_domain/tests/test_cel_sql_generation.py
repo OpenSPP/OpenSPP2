@@ -9,6 +9,7 @@ These tests verify the SQL generation path that enables scaling to millions of r
 """
 
 from datetime import date, timedelta
+from random import Random
 from unittest.mock import patch
 
 from odoo.tests.common import TransactionCase
@@ -526,6 +527,89 @@ class TestSQLPythonParity(TransactionCase):
             "members.count(m, true) > 10",
             "Empty result set - no households with more than 10 members",
         )
+
+    def test_count_at_least_zero_without_base_domain(self):
+        config = self.env["spp.cel.registry"].load_profile("registry_groups")
+        config["base_domain"] = []
+        executor = self.executor.with_context(cel_cfg=config)
+        candidates = self.env["res.partner"].search([])
+        for materialize_sql, path in ((False, "sql"), (True, "python")):
+            with self.subTest(path=path):
+                result = executor.compile_and_preview(
+                    "res.partner", "members.count(m, true) >= 0", limit=len(candidates), materialize_sql=materialize_sql
+                )
+                self.assertEqual(result["path"], path)
+                self.assertCountEqual(result["ids"], candidates.ids)
+
+
+class TestGeneratedSQLPythonParity(TransactionCase):
+    """Compare both execution paths on generated household rules and data."""
+
+    def _run_both_paths(self, expression, households):
+        service = self.env["spp.cel.service"]
+        options = {
+            "base_domain": [("id", "in", households.ids)],
+            "limit": len(households),
+        }
+        sql = service.compile_expression(expression, "registry_groups", **options)
+        python = service.compile_expression(expression, "registry_groups", materialize_sql=True, **options)
+        for key, result in (("sql", sql), ("python", python)):
+            self.assertTrue(result["valid"], result["error"])
+            self.assertEqual(result["path"], key)
+            self.assertEqual(result["count"], len(result["ids"]))
+        return set(sql["ids"]), set(python["ids"])
+
+    def test_count_at_least_zero_includes_empty_household(self):
+        household = self.env["res.partner"].create({"name": "Empty household", "is_registrant": True, "is_group": True})
+        sql, python = self._run_both_paths("members.count(m, true) >= 0", household)
+        self.assertEqual(python, {household.id})
+        self.assertEqual(sql, {household.id})
+
+    def test_generated_household_rules(self):
+        seed = 1729
+        rng = Random(seed)
+        partners = self.env["res.partner"]
+        households = partners.create(
+            [{"name": f"Generated household {i}", "is_registrant": True, "is_group": True} for i in range(18)]
+        )
+        today = date.today()
+        membership_vals = []
+        for index, household in enumerate(households):
+            # Include an empty household and cover every size from zero to five.
+            for member_index in range(index % 6):
+                age = rng.choice([None, 3, 12, 30, 72])
+                member = partners.create(
+                    {
+                        "name": f"Generated member {index}-{member_index}",
+                        "is_registrant": True,
+                        "birthdate": today - timedelta(days=age * 365) if age is not None else False,
+                    }
+                )
+                membership_vals.append({"group": household.id, "individual": member.id})
+        self.env["spp.group.membership"].create(membership_vals)
+        self.env.flush_all()
+
+        predicates = ["true", "false", "age_years(m.birthdate) < 5", "age_years(m.birthdate) >= 65"]
+        rules = []
+        for predicate in predicates:
+            rules.append(f"members.exists(m, {predicate})")
+            for count in range(6):
+                rules.append(f"members.count(m, {predicate}) >= {count}")
+                rules.append(f"members.count(m, {predicate}) > {count}")
+                if count:
+                    rules.append(f"members.count(m, {predicate}) == {count}")
+
+        # Combine SQL-capable atoms to exercise INTERSECT and UNION as well.
+        combined_rules = []
+        for _ in range(24):
+            left, right = rng.sample(rules, 2)
+            op = rng.choice(["&&", "||"])
+            combined_rules.append(f"({left}) {op} ({right})")
+
+        for expression in rules + combined_rules:
+            with self.subTest(seed=seed, expression=expression):
+                sql, python = self._run_both_paths(expression, households)
+                self.assertSetEqual(sql, python)
 
 
 class TestSQLEdgeCases(TransactionCase):
