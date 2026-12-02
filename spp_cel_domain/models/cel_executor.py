@@ -198,7 +198,7 @@ class CelExecutor(models.AbstractModel):
 
             # Every count is at least zero.
             # GROUP BY on memberships alone would omit parents with no matching rows.
-            if op == ">=" and type(rhs) in (int, float) and rhs == 0:
+            if op == ">=" and isinstance(rhs, (int, float)) and not isinstance(rhs, bool) and rhs == 0:
                 parent_model = self.env[p.through_model]._fields[p.parent_field].comodel_name
                 return builder.select_ids_from_domain(parent_model, [])
 

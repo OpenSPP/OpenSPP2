@@ -541,6 +541,17 @@ class TestSQLPythonParity(TransactionCase):
                 self.assertEqual(result["path"], path)
                 self.assertCountEqual(result["ids"], candidates.ids)
 
+    def test_count_equals_zero_without_base_domain(self):
+        config = self.env["spp.cel.registry"].load_profile("registry_groups")
+        config["base_domain"] = []
+        executor = self.executor.with_context(cel_cfg=config)
+        result = executor.compile_and_preview(
+            "res.partner", "members.count(m, true) == 0", limit=self.env["res.partner"].search_count([])
+        )
+        self.assertEqual(result["path"], "python")
+        self.assertIn(self.household4.id, result["ids"])
+        self.assertNotIn(self.household1.id, result["ids"])
+
 
 class TestGeneratedSQLPythonParity(TransactionCase):
     """Compare both execution paths on generated household rules and data."""
