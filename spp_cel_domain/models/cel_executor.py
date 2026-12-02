@@ -156,10 +156,9 @@ class CelExecutor(models.AbstractModel):
         Returns SQL selecting parent IDs where child count matches the comparison.
 
         Special handling for edge cases:
-        - count == 0: Parents with NO matching children (NOT IN subquery)
-        - count < N or count <= N: Fall back to Python (needs special handling for 0-count parents)
-        - count != N: Fall back to Python (complex edge cases)
-        - count > 0, count >= N, count > N: Use GROUP BY + HAVING (standard approach)
+        - count >= 0: Select all parents, including those with no matching children.
+        - count == 0, count < N, count <= N, count != N: Fall back to Python.
+        - Other supported comparisons: Use GROUP BY + HAVING.
         """
         try:
             through_table = self.env[p.through_model]._table
@@ -196,6 +195,12 @@ class CelExecutor(models.AbstractModel):
             if op == "==":
                 op = "="
             rhs = p.rhs
+
+            # Every count is at least zero.
+            # GROUP BY on memberships alone would omit parents with no matching rows.
+            if op == ">=" and isinstance(rhs, (int, float)) and not isinstance(rhs, bool) and rhs == 0:
+                parent_model = self.env[p.through_model]._fields[p.parent_field].comodel_name
+                return builder.select_ids_from_domain(parent_model, [])
 
             # Fall back to Python for comparisons that need zero-count parents included
             # These are complex to handle correctly in SQL without the parent table:
@@ -856,7 +861,7 @@ class CelExecutor(models.AbstractModel):
                 base_domain = cfg.get("base_domain")
 
         candidate_parents: set[int] = set()
-        if parent_model_name and base_domain:
+        if parent_model_name and (base_domain or self._compare(0, p.op, p.rhs)):
             candidate_parents = set(int(pid) for pid in self.env[parent_model_name].search(base_domain).ids)
 
         if child_subplan is not None:

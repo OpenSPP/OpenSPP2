@@ -142,6 +142,13 @@ Dependencies
 Changelog
 =========
 
+19.0.2.1.1
+~~~~~~~~~~
+
+- fix(executor): include households with no matching memberships for
+  ``count >= 0`` in SQL and when zero satisfies a Python count
+  comparison without a base domain
+
 19.0.2.1.0
 ~~~~~~~~~~
 
