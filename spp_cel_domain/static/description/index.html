@@ -468,8 +468,10 @@ rows. It does not authenticate a sender.</p>
 value, the result has <tt class="docutils literal">valid=False</tt> and
 <tt class="docutils literal">error_code=incomplete_external_data</tt>. Check the provider and refresh
 the data before retrying. Only a valid result with zero matches means
-nobody matched. Linked metrics inside member filters and aggregates
-return <tt class="docutils literal">unsupported_external_metric</tt> because the parent selection does
+nobody matched. Use direct comparisons on Boolean, numeric or text
+values. Date and list comparisons return
+<tt class="docutils literal">unsupported_external_metric</tt>. Linked metrics inside member filters
+and aggregates also return this code because the parent selection does
 not establish coverage for its members.</p>
 </div>
 <div class="section" id="ui-location">

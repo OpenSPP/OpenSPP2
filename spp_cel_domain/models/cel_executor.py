@@ -1100,10 +1100,10 @@ class CelExecutor(models.AbstractModel):
 
         cfg = self.env.context.get("cel_cfg") or {}
         base_dom = cfg.get("base_domain", [])
-        period_key = str(p.period_key or "current")
         variable = self._linked_external_variable(p.metric)
         if variable:
-            domain = self._external_metric_domain(model, base_dom, p, variable)
+            period_key = "current" if p.period_key is None else str(p.period_key)
+            domain = self._external_metric_domain(model, base_dom, p, variable, period_key)
             info = {"metric": p.metric, "period_key": period_key, "path": "sql", "coverage": 1.0}
             return self._metric_domain_ids(model, base_dom, domain, info, metrics_info, as_root)
 
@@ -1118,6 +1118,7 @@ class CelExecutor(models.AbstractModel):
             elif buffer.pending_count() > 0:
                 buffer.flush(force_async=True)
 
+        period_key = str(p.period_key or "current")
         subject_model = model
         # Resolve flags
         ICP = self.env["ir.config_parameter"].sudo()  # nosemgrep: odoo-sudo-without-context
@@ -1285,7 +1286,7 @@ class CelExecutor(models.AbstractModel):
             return variable
         return None
 
-    def _external_metric_domain(self, model, base_domain, p, variable):
+    def _external_metric_domain(self, model, base_domain, p, variable, period_key):
         """Require a usable local answer for every visible subject before comparing.
 
         Data API pushes and DCI sync both key by accessor and provider code. A
@@ -1316,11 +1317,14 @@ class CelExecutor(models.AbstractModel):
             value = SQL("CASE WHEN jsonb_typeof(raw) = 'number' THEN raw::numeric END")
             if isinstance(rhs, bool):
                 rhs = int(rhs)
-        elif variable.value_type in ("string", "date") and isinstance(rhs, str):
+        elif variable.value_type == "string" and isinstance(rhs, str):
             value = SQL("CASE WHEN jsonb_typeof(raw) = 'string' THEN raw #>> '{}' END")
         else:
             raise CELExternalDataError(
-                self.env._("Check the comparison type for %s.", variable.cel_accessor),
+                self.env._(
+                    "Unsupported comparison for %s. Compare a Boolean, number or text value of the same type.",
+                    variable.cel_accessor,
+                ),
                 code="unsupported_external_metric",
             )
 
@@ -1336,7 +1340,7 @@ class CelExecutor(models.AbstractModel):
             self.env.company.id,
             variable.cel_accessor,
             model,
-            str(p.period_key or "current"),
+            period_key,
             provider.code,
             cache._hash_params(p.params) if p.params else "",
         )

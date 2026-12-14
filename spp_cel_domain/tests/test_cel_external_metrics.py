@@ -112,6 +112,21 @@ class TestExternalMetrics(TransactionCase):
         self.assertCountEqual(self._compile()["ids"], self.people[::2].ids)
         self.assertEqual(self._compile("registry_status == false")["ids"], self.people[1:2].ids)
 
+    def test_explicit_period_does_not_fall_back_to_current(self):
+        self._cache([1, 1, 1])
+        for period in ("0", "''"):
+            with self.subTest(period=period):
+                self._assert_incomplete(self._compile(f"metric('verified_status', me, {period}) == true"))
+        self._cache([0, 1, 0], period_key="0")
+        self.assertEqual(self._compile("metric('verified_status', me, 0) == true")["ids"], self.people[1:2].ids)
+
+    def test_date_metric_cannot_compare_unvalidated_text(self):
+        self.variable.value_type = "date"
+        self._cache(["unknown", "2026-02-30", "2026-01-01"], value_type="string")
+        result = self._compile("verified_status > '2026-01-01'")
+        self.assertFalse(result["valid"])
+        self.assertEqual(result.get("error_code"), "unsupported_external_metric", result["error"])
+
     def test_unknown_and_malformed_flags_do_not_count_as_answers(self):
         for bad in (None, 2, "false", {}):
             with self.subTest(value=bad):

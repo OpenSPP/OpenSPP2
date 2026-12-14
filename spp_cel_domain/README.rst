@@ -105,8 +105,10 @@ For direct comparisons, check ``valid`` before using the result of
 value, the result has ``valid=False`` and
 ``error_code=incomplete_external_data``. Check the provider and refresh
 the data before retrying. Only a valid result with zero matches means
-nobody matched. Linked metrics inside member filters and aggregates
-return ``unsupported_external_metric`` because the parent selection does
+nobody matched. Use direct comparisons on Boolean, numeric or text
+values. Date and list comparisons return
+``unsupported_external_metric``. Linked metrics inside member filters
+and aggregates also return this code because the parent selection does
 not establish coverage for its members.
 
 UI Location
