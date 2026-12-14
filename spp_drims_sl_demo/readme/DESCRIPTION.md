@@ -46,6 +46,8 @@ The generator imports approximately 3,500 areas, creates 2-3 incidents with 40+ 
 | ------------------------------- | --------- |
 | `spp_drims.group_drims_manager` | Full CRUD |
 
+On databases installed without demo data, `post_init_hook` (and the `19.0.2.1.1` post-migration on `-u spp_drims_sl_demo` upgrades from `19.0.2.1.0` or earlier) archives the six default-credential demo users while leaving unrelated users untouched. Intentional demo generation via **Settings > Demo Data > Load DRIMS Demo** continues to work while those accounts stay archived. To log in with these demo accounts on a non-production instance installed without demo data, reactivate them deliberately under **Settings > Users**.
+
 ### Extension Points
 
 - Override `_generate_incidents()` to customize incident scenarios for country-specific disaster types

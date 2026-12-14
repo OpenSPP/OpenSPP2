@@ -10,9 +10,9 @@ OpenSPP MIS Demo V2
    !! source digest: sha256:force_regen
    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-.. |badge1| image:: https://img.shields.io/badge/maturity-Production%2FStable-green.png
+.. |badge1| image:: https://img.shields.io/badge/maturity-Alpha-red.png
     :target: https://odoo-community.org/page/development-status
-    :alt: Production/Stable
+    :alt: Alpha
 .. |badge2| image:: https://img.shields.io/badge/license-LGPL--3-blue.png
     :target: http://www.gnu.org/licenses/lgpl-3.0-standalone.html
     :alt: License: LGPL-3
@@ -139,6 +139,17 @@ Group                            Access
 ``spp_security.group_spp_admin`` Full CRUD
 ================================ =========
 
+On databases installed without demo data, ``post_init_hook`` (and the
+``19.0.2.1.6`` post-migration on ``-u spp_mis_demo_v2`` upgrades from
+``19.0.2.1.5`` or earlier) archives the seven default-credential MIS
+demo users while leaving ``base.user_admin`` and ``spp_demo`` accounts
+untouched. On demo/evaluation databases (``module.demo`` enabled) they
+stay active. Limitation: on a non-production database installed without
+demo data, deliberate MIS demo change-request generation (tiered
+approvals) and interactive demo logins require explicitly reactivating
+the needed demo accounts (such as ``demo_cr_local_validator`` and
+``demo_cr_hq_validator``) under **Settings > Users**.
+
 Extension Points
 ~~~~~~~~~~~~~~~~
 
@@ -153,6 +164,10 @@ Dependencies
 ``spp_starter_sp_mis``, ``spp_cr_types_advanced``, ``spp_demo``,
 ``spp_gis_report``, ``spp_claim_169``
 
+.. IMPORTANT::
+   This is an alpha version, the data model and design can change at any time without warning.
+   Only for development or testing purpose, do not use in production.
+
 **Table of contents**
 
 .. contents::
@@ -160,6 +175,32 @@ Dependencies
 
 Changelog
 =========
+
+19.0.2.1.6
+~~~~~~~~~~
+
+- fix(security): archive the seven default-credential MIS demo users
+  (``demo_local_registrar``, ``demo_global_registrar``,
+  ``demo_cr_local_validator``, ``demo_cr_hq_validator``,
+  ``demo_program_manager``, ``demo_program_validator``,
+  ``demo_cycle_approver``) on a production install via
+  ``post_init_hook`` (composed with demo-variable activation), keeping
+  them active only when demo data is enabled, and drop
+  ``Production/Stable`` (``development_status`` changed to ``Alpha``)
+  because this is a demo-only bundle. Upgrade note: the ``19.0.2.1.6``
+  post-migration archives those same accounts on ``-u spp_mis_demo_v2``
+  from ``19.0.2.1.5`` or earlier (since ``post_init_hook`` does not run
+  on upgrade), is idempotent on repeated runs, leaves
+  ``base.user_admin`` and ``spp_demo`` accounts untouched, and is a
+  no-op when demo data is enabled. Limitation on non-demo databases:
+  because the demo change-request generator drives tiered approvals
+  using ``demo_cr_local_validator`` and ``demo_cr_hq_validator``,
+  running deliberate MIS demo CR generation on a non-production database
+  installed without demo data requires explicitly reactivating those
+  demo validator accounts under Settings > Users first (or installing
+  with demo data enabled).
+- fix(mis_demo): correct demo municipality selection and household
+  member areas for Philippine analytics.
 
 19.0.2.1.5
 ~~~~~~~~~~

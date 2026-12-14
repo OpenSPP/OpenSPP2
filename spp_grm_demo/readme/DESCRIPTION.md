@@ -35,6 +35,8 @@ After installing:
 | ------------------------------ | --------- |
 | `spp_security.group_spp_admin` | Full CRUD |
 
+On databases installed without demo data, `post_init_hook` (and the `19.0.2.0.1` post-migration on `-u spp_grm_demo` upgrades from earlier versions) archives `demo_grm_manager` and `demo_grm_officer` while leaving unrelated users untouched. On demo/evaluation databases (`module.demo` enabled) they stay active. To log in with these demo accounts on a non-production instance installed without demo data, reactivate them deliberately under **Settings > Users**.
+
 ### Data Generated
 
 The generator creates `spp.grm.ticket` records with:

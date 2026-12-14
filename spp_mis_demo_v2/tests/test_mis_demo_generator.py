@@ -1,6 +1,8 @@
 # Part of OpenSPP. See LICENSE file for full copyright and licensing details.
 
 
+from unittest.mock import patch
+
 from odoo.tests import TransactionCase, tagged
 
 
@@ -13,6 +15,22 @@ class TestMISDemoGenerator(TransactionCase):
         super().setUpClass()
         # Create test country for locale
         cls.test_country = cls.env.ref("base.us")
+        # The module's post_init_hook archives the default-credential demo users
+        # on a database without demo data (the test harness installs without
+        # demo). The demo CR generator drives a tiered approval workflow that can
+        # only be performed by the designated demo validator users, so reactivate
+        # them here inside the rolled-back test transaction: running the
+        # generator is an explicit demo action, matching the deliberate
+        # reactivation the hook's warning describes.
+        validator_users = cls.env["res.users"].browse()
+        for xmlid in (
+            "spp_mis_demo_v2.demo_user_cr_local_validator",
+            "spp_mis_demo_v2.demo_user_cr_hq_validator",
+        ):
+            validator_users |= cls.env.ref(xmlid)
+        validator_users.active = True
+        cls.env.flush_all()
+        cls.env["res.groups"].invalidate_model(["user_ids"])
 
     def test_generator_creation(self):
         """Test that generator can be created with defaults."""
@@ -916,3 +934,195 @@ class TestDemoStoryHouseholdMembers(TransactionCase):
                     concrete.compliance_cel_expression,
                     "Food Assistance should not have a compliance expression",
                 )
+
+
+@tagged("post_install", "-at_install")
+class TestMISDemoAreaAssignment(TransactionCase):
+    """Regression tests for country-scoped area assignment and member propagation."""
+
+    def _create_minimal_geo_generator(self, **overrides):
+        vals = {
+            "name": "Test Area Assignment",
+            "country_code": "phl",
+            "load_geographic_data": True,
+            "create_demo_programs": False,
+            "enroll_demo_stories": False,
+            "create_story_payments": False,
+            "generate_volume": False,
+            "create_cycles": False,
+            "cycles_per_program": 0,
+            "create_event_data": False,
+            "create_change_requests": False,
+            "create_fairness_analysis": False,
+            "generate_grm_demo": False,
+            "generate_case_demo": False,
+            "generate_claim169_demo": False,
+            "generate_credentials_for_stories": False,
+        }
+        vals.update(overrides)
+        return self.env["spp.mis.demo.generator"].create(vals)
+
+    def test_phl_area_assignment_scopes_to_country_and_propagates_to_members(self):
+        """PHL uses level-2 municipalities, ignores deeper unrelated areas, and propagates to members."""
+        Area = self.env["spp.area"]
+        Partner = self.env["res.partner"]
+        Membership = self.env["spp.group.membership"]
+
+        # Load LKA (which has area_level=3) and add a deeper synthetic area_level=4 chain
+        # to verify PHL assignment never picks unrelated deeper areas.
+        self.env["spp.demo.area.loader"].load_country_areas("lka", load_shapes=False)
+        parent = Area.browse()
+        for level in range(5):
+            parent = Area.create(
+                {
+                    "draft_name": f"Unrelated Test Area L{level}",
+                    "code": f"UNREL_TEST_L{level}",
+                    "parent_id": parent.id if parent else False,
+                }
+            )
+            parent.flush_recordset(["area_level"])
+            self.assertEqual(parent.area_level, level)
+        unrelated_deep_area = parent
+        self.assertEqual(unrelated_deep_area.area_level, 4)
+
+        extra_group = Partner.create(
+            {
+                "name": "Area Assignment Test Household [TEST]",
+                "is_registrant": True,
+                "is_group": True,
+            }
+        )
+        extra_member = Partner.create(
+            {
+                "name": "Area Assignment Test Member [TEST]",
+                "is_registrant": True,
+                "is_group": False,
+            }
+        )
+        Membership.create({"group": extra_group.id, "individual": extra_member.id})
+
+        standalone = Partner.create(
+            {
+                "name": "Area Assignment Standalone [TEST]",
+                "is_registrant": True,
+                "is_group": False,
+            }
+        )
+
+        generator = self._create_minimal_geo_generator(country_code="phl")
+        generator.action_generate()
+
+        phl_areas = generator._get_country_assignment_areas()
+        self.assertTrue(phl_areas, "PHL generator should resolve PHL level-2 municipalities")
+        self.assertEqual(set(phl_areas.mapped("area_level")), {2})
+        self.assertTrue(all((area.code or "").startswith("PH") for area in phl_areas))
+        self.assertNotIn(unrelated_deep_area, phl_areas)
+
+        # Story household and all its active individual members inherit the PHL story municipality
+        santos = Partner.search(
+            [("name", "=", "Santos"), ("is_group", "=", True), ("is_registrant", "=", True)],
+            limit=1,
+        )
+        self.assertTrue(santos, "Santos story household should exist")
+        expected_santos_area = self.env.ref("spp_demo.area_phl_ph0403428")
+        self.assertEqual(santos.area_id, expected_santos_area)
+        santos_members = Membership.search([("group", "=", santos.id), ("is_ended", "=", False)]).mapped("individual")
+        self.assertTrue(santos_members, "Santos household should have active members")
+        for member in santos_members:
+            self.assertEqual(
+                member.area_id,
+                expected_santos_area,
+                f"Story member {member.name} should inherit Santos household area_id",
+            )
+
+        # Unassigned group and its member receive a PHL level-2 municipality
+        self.assertIn(extra_group.area_id, phl_areas)
+        self.assertEqual(extra_member.area_id, extra_group.area_id)
+
+        # Standalone individual also receives a PHL level-2 municipality
+        self.assertIn(standalone.area_id, phl_areas)
+
+        # Coordinates should be generated for assigned PHL registrants when spp_registrant_gis is present
+        if "coordinates" in Partner._fields:
+            self.assertTrue(santos.coordinates, "Santos household should receive GPS coordinates")
+            self.assertTrue(
+                all(member.coordinates for member in santos_members),
+                "Santos members should receive GPS coordinates after inheriting area_id",
+            )
+
+    def test_assign_registrant_areas_does_not_skip_on_empty_unassigned_groups_or_municipalities(self):
+        """Area assignment must not early-return before story, member, or standalone assignment."""
+        Partner = self.env["res.partner"]
+        Membership = self.env["spp.group.membership"]
+
+        self.env["spp.demo.area.loader"].load_country_areas("phl", load_shapes=False)
+        santa_rosa = self.env.ref("spp_demo.area_phl_ph0403428")
+
+        # Assign any pre-existing unassigned groups so unassigned groups query is empty
+        preexisting_groups = Partner.search(
+            [("is_group", "=", True), ("is_registrant", "=", True), ("area_id", "=", False)]
+        )
+        if preexisting_groups:
+            preexisting_groups.write({"area_id": santa_rosa.id})
+
+        assigned_group = Partner.create(
+            {
+                "name": "Pre-Assigned Group [TEST]",
+                "is_registrant": True,
+                "is_group": True,
+                "area_id": santa_rosa.id,
+            }
+        )
+        member_without_area = Partner.create(
+            {
+                "name": "Member Missing Area [TEST]",
+                "is_registrant": True,
+                "is_group": False,
+            }
+        )
+        Membership.create({"group": assigned_group.id, "individual": member_without_area.id})
+
+        standalone_without_area = Partner.create(
+            {
+                "name": "Standalone Missing Area [TEST]",
+                "is_registrant": True,
+                "is_group": False,
+            }
+        )
+
+        generator = self._create_minimal_geo_generator(country_code="phl", load_geographic_data=False)
+        stats = {}
+        generator.with_context(demo_locale="fil_PH")._assign_registrant_areas(stats)
+
+        phl_areas = generator._get_country_assignment_areas()
+        self.assertEqual(member_without_area.area_id, santa_rosa)
+        self.assertIn(standalone_without_area.area_id, phl_areas)
+
+        # Even if random country areas are unavailable, story area assignment and member propagation still run
+        santos = Partner.search([("name", "=", "Santos"), ("is_registrant", "=", True)], limit=1)
+        if santos:
+            santos.write({"area_id": False})
+        else:
+            santos = Partner.create(
+                {
+                    "name": "Santos",
+                    "is_registrant": True,
+                    "is_group": True,
+                }
+            )
+        santos_member = Partner.create(
+            {
+                "name": "SANTOS, Test Member [TEST]",
+                "is_registrant": True,
+                "is_group": False,
+            }
+        )
+        Membership.create({"group": santos.id, "individual": santos_member.id})
+
+        with patch.object(type(generator), "_get_country_assignment_areas", return_value=self.env["spp.area"]):
+            stats_no_random = {}
+            generator.with_context(demo_locale="fil_PH")._assign_registrant_areas(stats_no_random)
+
+        self.assertEqual(santos.area_id, santa_rosa)
+        self.assertEqual(santos_member.area_id, santa_rosa)
+        self.assertGreaterEqual(stats_no_random.get("areas_assigned", 0), 1)

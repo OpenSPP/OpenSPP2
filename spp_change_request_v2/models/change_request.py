@@ -109,6 +109,14 @@ class SPPChangeRequest(models.Model):
         string="Detail Record",
         model_field="detail_res_model",
     )
+    is_detail_reconstructed = fields.Boolean(
+        default=False,
+        readonly=True,
+        copy=False,
+        help="True when a missing detail record was reconstructed after submission. "
+        "Prevents the reconstructed registrant snapshot from overwriting subsequent "
+        "edits on the registrant at approval or apply time.",
+    )
 
     # ══════════════════════════════════════════════════════════════════════════
     # SOURCE TRACKING
@@ -679,6 +687,7 @@ class SPPChangeRequest(models.Model):
         "selected_field_new_value",
         "detail_res_id",
         "detail_res_model",
+        "is_detail_reconstructed",
     )
 
     def _detail_row_belongs_to_self(self, detail_id):
@@ -703,7 +712,7 @@ class SPPChangeRequest(models.Model):
         detail = model.sudo().browse(int(detail_id)).exists()  # nosemgrep: odoo-sudo-without-context
         return bool(detail) and detail[parent_field].id == self.id
 
-    def _alters_frozen_field(self, field, value):
+    def _alters_frozen_field(self, field, value, vals=None):
         """Whether writing ``value`` to ``field`` changes what was approved."""
         self.ensure_one()
         if normalize_frozen_value(value) == normalize_frozen_value(self[field]):
@@ -717,6 +726,17 @@ class SPPChangeRequest(models.Model):
         # substituted detail after approval.
         if field == "detail_res_id" and not normalize_frozen_value(self[field]):
             return not self._detail_row_belongs_to_self(value)
+        # Marking a submitted request as reconstructed is allowed only as part
+        # of that same first-time detail binding. Clearing it while submitted
+        # is always refused (it requires resetting to draft or editing in revision).
+        if (
+            field == "is_detail_reconstructed"
+            and bool(value)
+            and not normalize_frozen_value(self.detail_res_id)
+            and vals
+            and self._detail_row_belongs_to_self(vals.get("detail_res_id"))
+        ):
+            return False
         return True
 
     def write(self, vals):
@@ -725,7 +745,7 @@ class SPPChangeRequest(models.Model):
             for rec in self:
                 if rec.approval_state in ("draft", "revision") or not rec.approval_state:
                     continue
-                if any(rec._alters_frozen_field(f, vals[f]) for f in guarded):
+                if any(rec._alters_frozen_field(f, vals[f], vals) for f in guarded):
                     raise UserError(
                         _(
                             "A submitted change request is locked to the change it was "
@@ -855,14 +875,94 @@ class SPPChangeRequest(models.Model):
 
             # Use sudo() for creation - users don't need create permission
             # Detail records are always created by the system automatically
-            detail = detail_model.sudo().create({cr_field: self.id})  # nosemgrep: odoo-sudo-without-context
-            self.detail_res_id = detail.id
-
-            # Pre-fill detail from registrant if the detail model supports it
-            if hasattr(detail, "prefill_from_registrant"):
-                detail.prefill_from_registrant()
+            vals = {cr_field: self.id}
+            reconstructed_after_submit = bool(self.approval_state and self.approval_state not in ("draft", "revision"))
+            if reconstructed_after_submit:
+                # Frozen post-submit repair: pre-fill inside create() via
+                # _prefill_values() rather than by a later write(), because the
+                # detail-level freeze refuses every post-submit write to a
+                # mapped field. The prefill copies what the registrant already
+                # holds, so it proposes nothing, while a repaired row left
+                # empty would, on approval, clear every mapped field.
+                prefill = {}
+                if hasattr(detail_model, "_prefill_values"):
+                    # nosemgrep: odoo-sudo-without-context
+                    prefill = detail_model.sudo().new(vals)._prefill_values()
+                with self.env.cr.savepoint():
+                    # nosemgrep: odoo-sudo-without-context
+                    detail = detail_model.sudo().create({**vals, **prefill})
+                    self.write(
+                        {
+                            "detail_res_id": detail.id,
+                            "is_detail_reconstructed": True,
+                        }
+                    )
+                    if self.request_type_id.apply_strategy == "field_mapping":
+                        self._assert_reconstructed_detail_proposes_nothing()
+                _logger.warning(
+                    "Change request %s: detail record reconstructed after submission",
+                    self.name,
+                )
+            else:
+                # Ordinary editable draft/revision path: create and bind first,
+                # then call the prefill_from_registrant() extension hook so
+                # downstream detail models that override it keep working.
+                # nosemgrep: odoo-sudo-without-context
+                detail = detail_model.sudo().create(vals)
+                self.detail_res_id = detail.id
+                if hasattr(detail, "prefill_from_registrant"):
+                    detail.prefill_from_registrant()
 
         return self.get_detail()
+
+    def _reconstructed_detail_proposed_values(self):
+        """Compute what the field-mapping apply strategy would write for this CR."""
+        self.ensure_one()
+        sudo_rec = self.sudo()  # nosemgrep: odoo-sudo-without-context
+        strategy = sudo_rec.request_type_id.get_apply_strategy()
+        detail = sudo_rec.get_detail()
+        registrant = sudo_rec.registrant_id
+        if not detail or not registrant:
+            return strategy, registrant, {}
+        mappings = strategy._effective_mappings(sudo_rec)
+        values = strategy._proposed_write_values(sudo_rec, detail, registrant, mappings)
+        return strategy, registrant, values
+
+    def _assert_reconstructed_detail_proposes_nothing(self):
+        """A field-mapping detail rebuilt for a submitted request must not carry a proposal.
+
+        The rebuilt row holds the registrant's current values, so approving
+        it applies nothing. That holds only as far as the prefill covers the
+        apply mapping: a value the prefill declines to offer (a future date of
+        birth, a transform expression, or a mapping added later for a field
+        the prefill does not know) would be applied as a change, because the
+        field-mapping strategy writes empty values on purpose. Nobody can
+        correct the row afterwards, since it is frozen, so the repair is
+        refused instead and the request has to be reset to draft.
+        """
+        strategy, registrant, values = self._reconstructed_detail_proposed_values()
+        if values:
+            labels = strategy._target_field_labels(values, registrant)
+            raise UserError(
+                _(
+                    "The details of this submitted change request were lost and cannot be "
+                    "reconstructed without proposing a change to: %(fields)s. "
+                    "Reset the request to draft and enter the details again.",
+                    fields=", ".join(labels),
+                )
+            )
+
+    def _assert_reconstructed_detail_unchanged(self):
+        """Ensure a post-submit reconstructed detail has not drifted from the registrant.
+
+        Between post-submit reconstruction and approval/apply, another edit may
+        update the registrant. Because the reconstructed detail only captured a
+        snapshot at repair time, applying it would overwrite that intervening
+        correction. Refuse instead and require resetting to draft.
+        """
+        strategy, registrant, values = self._reconstructed_detail_proposed_values()
+        if values:
+            strategy._raise_reconstructed_overwrite_error(values, registrant)
 
     # ══════════════════════════════════════════════════════════════════════════
     # APPROVAL ACTIONS
@@ -1084,7 +1184,16 @@ class SPPChangeRequest(models.Model):
 
         return value
 
+    def _check_can_approve(self):
+        """Prevent approving a repaired field-mapping CR whose registrant has since changed."""
+        res = super()._check_can_approve()
+        if self.is_detail_reconstructed and self.request_type_id.apply_strategy == "field_mapping":
+            self._assert_reconstructed_detail_unchanged()
+        return res
+
     def _on_approve(self):
+        if self.is_detail_reconstructed and self.request_type_id.apply_strategy == "field_mapping":
+            self._assert_reconstructed_detail_unchanged()
         super()._on_approve()
         # Signal ORM that approval_state changed (set via raw SQL in _do_approve)
         # so stored computed fields like display_state get recomputed
@@ -1148,6 +1257,9 @@ class SPPChangeRequest(models.Model):
 
     def _on_reset_to_draft(self):
         super()._on_reset_to_draft()
+        if self.is_detail_reconstructed:
+            # nosemgrep: odoo-sudo-without-context
+            self.sudo().write({"is_detail_reconstructed": False})
         self._create_audit_event("reset_to_draft", self.approval_state, "draft")
         self._create_log("reset_to_draft")
         self.stage = "details"

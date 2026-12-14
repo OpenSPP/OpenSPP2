@@ -16,4 +16,11 @@
         <field name="category_id" ref="spp_security.category_spp_graduation" />
         <field name="sequence">20</field>
     </record>
+
+    <!-- Single-officer self-approval opt-out privilege -->
+    <record id="privilege_graduation_self_approve" model="res.groups.privilege">
+        <field name="name">Graduation Self-Approval</field>
+        <field name="category_id" ref="spp_security.category_spp_graduation" />
+        <field name="sequence">30</field>
+    </record>
 </odoo>

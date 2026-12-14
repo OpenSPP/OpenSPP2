@@ -296,6 +296,10 @@ class ApprovalMixin(models.AbstractModel):
                     record._do_approve(auto=True)
                     return
 
+            # Flush queued review status updates before inserting a new pending
+            # review so the partial exclusion constraint sees closed reviews in
+            # same-transaction resubmissions.
+            self.env["spp.approval.review"].flush_model(["status"])
             # Create review record (sudo because it's system-managed)
             review = (
                 self.env["spp.approval.review"]  # nosemgrep: odoo-sudo-without-context
@@ -310,6 +314,9 @@ class ApprovalMixin(models.AbstractModel):
                     }
                 )
             )
+            # approval_review_ids uses res_id (Many2oneReference), so create()
+            # does not invalidate the inverse One2many cache automatically.
+            record.invalidate_recordset(["approval_review_ids"])
 
             # Update record state
             record._write_approval_fields(
@@ -471,9 +478,12 @@ class ApprovalMixin(models.AbstractModel):
             }
         )
 
-        # Update pending reviews
+        # Update pending reviews and flush status so an immediate resubmission
+        # does not collide with spp_approval_review_unique_pending.
         pending_reviews = self.approval_review_ids.filtered(lambda r: r.status == "pending")
-        pending_reviews.action_reject(comment=reason)
+        if pending_reviews:
+            pending_reviews.action_reject(comment=reason)
+            pending_reviews.flush_recordset(["status"])
 
         # Complete activity
         self.activity_feedback(
@@ -541,9 +551,12 @@ class ApprovalMixin(models.AbstractModel):
         )
 
         # Update pending reviews - mark as rejected since revision is requested
+        # and flush status so an immediate resubmission does not collide with
+        # spp_approval_review_unique_pending.
         pending_reviews = self.approval_review_ids.filtered(lambda r: r.status == "pending")
         if pending_reviews:
             pending_reviews.write({"status": "rejected"})
+            pending_reviews.flush_recordset(["status"])
 
         # Complete activity
         self.activity_feedback(

@@ -853,6 +853,40 @@ Before declaring a new CR type complete:
 Changelog
 =========
 
+19.0.3.1.18
+~~~~~~~~~~~
+
+- fix(security): stop the CR Requestor role from granting change-request
+  manager rights (#406). The role linked ``group_cr_manager``, which
+  implies ``group_cr_validator`` and through it
+  ``spp_approval.group_approval_approver``, so the least-privileged
+  change-request persona could approve change requests and delete change
+  requests, request types and detail records, and silently defeated
+  authorisation checks written against the manager group. The role now
+  grants ``group_cr_user`` while preserving its Tier-3
+  ``spp_registry.group_registry_read`` link. A 19.0.3.1.18
+  post-migration re-points the ``noupdate`` role and re-synchronises
+  users already assigned it; grant the manager role explicitly to anyone
+  who genuinely needs it.
+- fix(change_request): allow a submitted request that lost its detail
+  row to be repaired cleanly without relaxing the post-submit freeze or
+  overwriting subsequent registrant edits (#536, #443). On frozen
+  post-submit repair, ``_ensure_detail()`` now prefills the
+  reconstructed detail inside ``create()`` via ``_prefill_values()`` so
+  the repair performs no post-submit write and the detail-level freeze
+  keeps no exemption; ordinary editable draft/revision creation
+  continues to bind the detail and call the
+  ``prefill_from_registrant()`` extension hook so downstream overrides
+  remain intact. When prefill cannot match every effective field mapping
+  (for example a legacy registrant holding a future date of birth),
+  post-submit repair is refused and rolled back cleanly. Reconstructed
+  post-submit details are tracked via ``is_detail_reconstructed``
+  (defaulting to ``False`` on existing requests, frozen once submitted,
+  cleared on reset to draft or content edit during revision) and
+  rechecked against the registrant at approval and apply time, so an
+  immediate no-change apply succeeds while any intervening registrant
+  edit between reconstruction and approval/apply is never overwritten.
+
 19.0.3.1.17
 ~~~~~~~~~~~
 

@@ -44,10 +44,11 @@ After installing:
 
 ### Security
 
-| Group                                         | Access                                                                  |
-| --------------------------------------------- | ----------------------------------------------------------------------- |
-| `spp_graduation.group_spp_graduation_user`    | Read pathways/criteria; read/write/create own assessments (no delete); full CRUD on own criteria responses |
-| `spp_graduation.group_spp_graduation_manager` | Full CRUD on all graduation models                                      |
+| Group                                              | Access                                                                  |
+| -------------------------------------------------- | ----------------------------------------------------------------------- |
+| `spp_graduation.group_spp_graduation_user`         | Read pathways/criteria; read/write/create own assessments in draft (no delete); full CRUD on own criteria responses while in draft |
+| `spp_graduation.group_spp_graduation_manager`      | Full CRUD on all graduation models; approve assessments assessed by another user, reject submitted assessments, and reset submitted or rejected assessments to draft |
+| `spp_graduation.group_spp_graduation_self_approve` | Opt-in override (assigned to nobody by default) allowing a Graduation Manager in single-officer deployments to approve assessments where they are also the assessor; requires `group_spp_graduation_manager` |
 
 Record rules restrict users to assessments where `assessor_id = current user` and responses on those assessments. Managers have unrestricted access. Multi-company isolation rules apply to pathways and assessments.
 

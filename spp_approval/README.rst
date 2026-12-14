@@ -157,6 +157,21 @@ Dependencies
 Changelog
 =========
 
+19.0.2.0.3
+~~~~~~~~~~
+
+- fix(spp_approval): close and flush pending approval reviews cleanly so
+  rejected and revision-requested records can be resubmitted without
+  hitting ``spp_approval_review_unique_pending``.
+  ``ApprovalMixinMultitier._do_reject()`` previously skipped rejecting
+  single-tier reviews because it did not delegate non-multitier
+  rejections to ``super()``, leaving the old review permanently
+  ``pending``. ``_do_reject()`` and ``_do_request_revision()`` now flush
+  review ``status`` updates, and ``action_submit_for_approval()``
+  flushes ``spp.approval.review.status`` before creating the next
+  pending review and invalidates the ``Many2oneReference``-backed
+  ``approval_review_ids`` cache afterward.
+
 19.0.2.0.2
 ~~~~~~~~~~
 

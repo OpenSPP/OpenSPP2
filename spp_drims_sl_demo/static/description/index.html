@@ -472,6 +472,14 @@ DRIMS &gt; Dashboard</li>
 </tr>
 </tbody>
 </table>
+<p>On databases installed without demo data, <tt class="docutils literal">post_init_hook</tt> (and the
+<tt class="docutils literal">19.0.2.1.1</tt> post-migration on <tt class="docutils literal"><span class="pre">-u</span> spp_drims_sl_demo</tt> upgrades from
+<tt class="docutils literal">19.0.2.1.0</tt> or earlier) archives the six default-credential demo
+users while leaving unrelated users untouched. Intentional demo
+generation via <strong>Settings &gt; Demo Data &gt; Load DRIMS Demo</strong> continues to
+work while those accounts stay archived. To log in with these demo
+accounts on a non-production instance installed without demo data,
+reactivate them deliberately under <strong>Settings &gt; Users</strong>.</p>
 </div>
 <div class="section" id="extension-points">
 <h1>Extension Points</h1>
@@ -503,6 +511,24 @@ Only for development or testing purpose, do not use in production.</p>
 </div>
 </div>
 <div class="section" id="section-1">
+<h1>19.0.2.1.1</h1>
+<ul class="simple">
+<li>fix(security): archive the six default-credential DRIMS-SL demo users
+(<tt class="docutils literal">kumari</tt>, <tt class="docutils literal">rajitha</tt>, <tt class="docutils literal">silva</tt>, <tt class="docutils literal">perera</tt>, <tt class="docutils literal">fernando</tt>,
+<tt class="docutils literal">secretary</tt>) on a production install via a <tt class="docutils literal">post_init_hook</tt>
+reusing <tt class="docutils literal">spp_drims_sl</tt>’s helper, keeping them active only when demo
+data is enabled. Upgrade note: the <tt class="docutils literal">19.0.2.1.1</tt> post-migration
+archives those same accounts on <tt class="docutils literal"><span class="pre">-u</span> spp_drims_sl_demo</tt> from
+<tt class="docutils literal">19.0.2.1.0</tt> or earlier (since <tt class="docutils literal">post_init_hook</tt> does not run on
+upgrade), is idempotent on repeated runs, leaves unrelated users
+untouched, and is a no-op when demo data is enabled. Intentional demo
+generation via the wizard continues to work while those accounts stay
+archived. To log in interactively with these demo accounts on a
+non-production instance installed without demo data, reactivate them
+explicitly under Settings &gt; Users.</li>
+</ul>
+</div>
+<div class="section" id="section-2">
 <h1>19.0.2.1.0</h1>
 <ul class="simple">
 <li>chore(drims_sl_demo): generate donations through the reworked
@@ -510,7 +536,7 @@ lifecycle — demo donations carry the pledged quantities and states the
 new donation flow expects (#1076)</li>
 </ul>
 </div>
-<div class="section" id="section-2">
+<div class="section" id="section-3">
 <h1>19.0.2.0.0</h1>
 <ul class="simple">
 <li>Initial migration to OpenSPP2</li>

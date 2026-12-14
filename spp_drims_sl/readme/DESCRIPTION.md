@@ -64,6 +64,8 @@ After installing:
 
 Inherits security groups from `spp_drims`. No additional models or access rules defined. All data records use `noupdate="1"` to prevent overwriting during module upgrades, except company configuration which uses `noupdate="0"` to allow updates.
 
+On databases installed without demo data, `post_init_hook` (and the `19.0.2.0.1` post-migration on `-u spp_drims_sl` upgrades from pre-fix versions) archives all 14 default-credential demo users, including `admin.dmc@drims.gov.lk`, while leaving unrelated users untouched. On demo/evaluation databases (`module.demo` enabled) they stay active. The `tier_large_national` (`National Approval (DMC)`) seed in `data/approval_config.xml` is marked `noupdate="1"` (and existing `ir_model_data` rows are updated in the `19.0.2.0.1` migration) so operator-configured national approvers and SLA settings survive upgrades and subsequent `-u spp_drims_sl` runs do not fail on the archived demo user. On production databases, archiving `approver.national@drims.gov.lk` leaves `DRIMS: Large Value (3-Tier)` / `National Approval (DMC)` with zero active approvers (and logs a warning) until an administrator appoints a real active national approver under **Approvals > Configuration > Approval Definitions**. To log in with the demo accounts on a non-production instance installed without demo data, reactivate them deliberately under **Settings > Users**.
+
 ### Dependencies
 
 `spp_drims`, `spp_approval`, `product_expiry`

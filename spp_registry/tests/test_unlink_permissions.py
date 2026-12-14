@@ -13,6 +13,7 @@ do so.
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
 
+from ..models.res_config_settings import _LEGACY_KEYS
 from .common import RegistryCommon
 
 
@@ -21,6 +22,21 @@ class TestRegistrantUnlinkPermissions(RegistryCommon):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        # These tests pin spp_registry's own unlink rule (officer blocked,
+        # manager allowed). When spp_starter_sp_mis is installed in the same
+        # database, it layers a stricter admin-only switch on top
+        # (spp_starter.registry_admin_only_crud, shipped ON and enforced
+        # server-side in res.partner._check_access since #411 / OP#1142),
+        # which refuses registrant create/write/unlink for everyone outside
+        # spp_security.group_spp_admin, including group_registry_manager.
+        # spp_farmer_registry's sibling key is currently enforced client-side
+        # only, but clearing every key in _LEGACY_KEYS keeps the active
+        # server-side guard off and future-proofs the fixture for this test
+        # class transaction (the guard reads the parameter live and the
+        # TransactionCase class transaction rolls back on teardown; precedent:
+        # spp_mis_demo_v2's access-control tests, OP#1142).
+        for key in _LEGACY_KEYS:
+            cls.env["ir.config_parameter"].sudo().set_param(key, "False")
         cls.target = cls.Partner.create({"name": "Deletable Partner", "is_registrant": True, "is_group": False})
 
     def _target_for(self, user):

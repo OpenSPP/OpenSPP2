@@ -116,6 +116,7 @@ class TestBatchSpatialQueryService(TransactionCase):
         for item in result["results"]:
             self.assertIn("id", item)
             self.assertIn("total_count", item)
+            self.assertIn("count_suppressed", item)
             self.assertIn("query_method", item)
             self.assertIn("areas_matched", item)
             self.assertIn("statistics", item)
@@ -147,6 +148,7 @@ class TestBatchSpatialQueryService(TransactionCase):
 
         summary = result["summary"]
         self.assertIn("total_count", summary)
+        self.assertIn("count_suppressed", summary)
         self.assertIn("geometries_queried", summary)
         self.assertIn("statistics", summary)
         self.assertIn("access_level", summary)
@@ -284,6 +286,18 @@ class TestBatchQueryDoesNotPoisonLaterGeometries(TransactionCase):
                 "area_id": cls.area.id,
             }
         )
+        # Meet the default k-anonymity threshold so the valid geometry returns
+        # unsuppressed area_fallback metadata and exact count.
+        cls.registrant_count = cls.env["spp.metric.privacy"].DEFAULT_K_THRESHOLD
+        for idx in range(max(0, cls.registrant_count - 1)):
+            cls.env["res.partner"].create(
+                {
+                    "name": f"Batch Poison Test Registrant {idx}",
+                    "is_registrant": True,
+                    "is_group": False,
+                    "area_id": cls.area.id,
+                }
+            )
 
     def test_invalid_geometry_does_not_abort_later_geometries(self):
         """A DB-level failure on one geometry must not poison the geometries after it."""
@@ -312,6 +326,7 @@ class TestBatchQueryDoesNotPoisonLaterGeometries(TransactionCase):
 
         invalid_result = next(r for r in result["results"] if r["id"] == "invalid")
         self.assertEqual(invalid_result["query_method"], "error")
+        self.assertTrue(invalid_result["count_suppressed"])
 
         valid_result = next(r for r in result["results"] if r["id"] == "valid")
         self.assertEqual(
@@ -319,7 +334,8 @@ class TestBatchQueryDoesNotPoisonLaterGeometries(TransactionCase):
             "area_fallback",
             "a DB error on an earlier geometry aborted the transaction for the rest of the batch",
         )
-        self.assertEqual(valid_result["total_count"], 1)
+        self.assertEqual(valid_result["total_count"], self.registrant_count)
+        self.assertFalse(valid_result["count_suppressed"])
         self.assertEqual(valid_result["areas_matched"], 1)
 
 
@@ -361,6 +377,18 @@ class TestBatchStatisticsFailureDoesNotPoisonBatch(TransactionCase):
                 "area_id": cls.area.id,
             }
         )
+        # Meet the default k-anonymity threshold so healthy geometries and the
+        # summary return unsuppressed area_fallback metadata and exact counts.
+        cls.registrant_count = cls.env["spp.metric.privacy"].DEFAULT_K_THRESHOLD
+        for idx in range(max(0, cls.registrant_count - 1)):
+            cls.env["res.partner"].create(
+                {
+                    "name": f"Batch Stats Poison Test Registrant {idx}",
+                    "is_registrant": True,
+                    "is_group": False,
+                    "area_id": cls.area.id,
+                }
+            )
 
     def _failing_then_real_statistics(self, failing_call_numbers):
         """Build a ``_compute_statistics`` stand-in that dies on the given calls.
@@ -405,6 +433,7 @@ class TestBatchStatisticsFailureDoesNotPoisonBatch(TransactionCase):
 
         poisoned = next(r for r in result["results"] if r["id"] == "poisoned")
         self.assertEqual(poisoned["query_method"], "error")
+        self.assertTrue(poisoned["count_suppressed"])
 
         healthy = next(r for r in result["results"] if r["id"] == "healthy")
         self.assertEqual(
@@ -412,7 +441,8 @@ class TestBatchStatisticsFailureDoesNotPoisonBatch(TransactionCase):
             "area_fallback",
             "a statistics DB error on an earlier geometry aborted the transaction for the rest of the batch",
         )
-        self.assertEqual(healthy["total_count"], 1)
+        self.assertEqual(healthy["total_count"], self.registrant_count)
+        self.assertFalse(healthy["count_suppressed"])
         self.assertTrue(
             any("Batch query failed for geometry 'poisoned'" in message for message in captured.output),
             f"expected a batch failure warning, got {captured.output}",
@@ -440,9 +470,11 @@ class TestBatchStatisticsFailureDoesNotPoisonBatch(TransactionCase):
 
         only = next(r for r in result["results"] if r["id"] == "only")
         self.assertEqual(only["query_method"], "area_fallback")
-        self.assertEqual(only["total_count"], 1)
+        self.assertEqual(only["total_count"], self.registrant_count)
+        self.assertFalse(only["count_suppressed"])
 
-        self.assertEqual(result["summary"]["total_count"], 1)
+        self.assertEqual(result["summary"]["total_count"], self.registrant_count)
+        self.assertFalse(result["summary"]["count_suppressed"])
         self.assertEqual(result["summary"]["statistics"], {})
         self.assertTrue(
             any("Batch summary statistics failed" in message for message in captured.output),
@@ -562,9 +594,11 @@ class TestBatchSpatialQuerySchemas(TransactionCase):
         )
 
         # Metadata fields should have defaults
+        self.assertFalse(response.results[0].count_suppressed)
         self.assertIsNone(response.results[0].access_level)
         self.assertFalse(response.results[0].from_cache)
         self.assertIsNone(response.results[0].computed_at)
+        self.assertFalse(response.summary.count_suppressed)
         self.assertIsNone(response.summary.access_level)
         self.assertFalse(response.summary.from_cache)
         self.assertIsNone(response.summary.computed_at)
