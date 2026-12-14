@@ -9,7 +9,7 @@
 # The base image uses Debian with jemalloc to mitigate memory fragmentation.
 # Plugins are installed at build time so the container starts read-only.
 
-FROM fluent/fluentd:v1.19-2
+FROM fluent/fluentd:v1.20.1-debian-1.3
 
 USER root
 

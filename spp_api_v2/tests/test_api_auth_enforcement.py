@@ -18,6 +18,8 @@ import os
 import re
 import unittest
 
+from fastapi.routing import iter_route_contexts
+
 from odoo.tests import tagged
 
 from .common import ApiV2HttpTestCase
@@ -144,7 +146,7 @@ class TestApiAuthEnforcement(ApiV2HttpTestCase):
         public_count = 0
         failures = []
 
-        for route in app.routes:
+        for route in iter_route_contexts(app.routes):
             # Only test routes with methods (skip Mount, etc.)
             methods = getattr(route, "methods", None)
             if not methods:

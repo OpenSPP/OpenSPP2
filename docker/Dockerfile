@@ -5,15 +5,18 @@
 # Build: docker build -f docker/Dockerfile -t openspp .
 # Build with dev tools: docker build --build-arg INSTALL_DEV=1 -f docker/Dockerfile -t openspp:dev .
 
-ARG PYTHON_VERSION=3.13
+ARG PYTHON_BASE=python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
 
 # =============================================================================
 # Stage 1: Builder - Install all Python packages with build dependencies
 # =============================================================================
-FROM python:${PYTHON_VERSION}-slim-bookworm AS builder
+FROM ${PYTHON_BASE} AS builder
 
 ARG ODOO_SOURCE=OCA/OCB
 ARG ODOO_VERSION=19.0
+# Keep the downloaded requirements and Odoo source on the same immutable
+# revision. ODOO_VERSION remains the runtime series exposed by the image.
+ARG ODOO_REF=2b969aa3f4a77dedc0079d875c6dc3af56140658
 
 # Install ALL build dependencies once
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -51,9 +54,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Install uv for fast dependency management (standalone installer is faster than pip)
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh && \
-    mv /root/.local/bin/uv /opt/venv/bin/
+# Copy uv from an immutable, multi-architecture official image.
+COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 \
+    /uv /uvx /opt/venv/bin/
 
 # Stage the local requirements files
 COPY requirements.txt /tmp/manifest-requirements.txt
@@ -64,11 +67,11 @@ COPY docker/requirements.txt /tmp/openspp-requirements.txt
 RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
     --mount=type=cache,target=/tmp/downloads,sharing=locked \
     set -eux; \
-    ODOO_REQS="/tmp/downloads/odoo-${ODOO_VERSION}-requirements.txt"; \
+    ODOO_REQS="/tmp/downloads/odoo-${ODOO_REF}-requirements.txt"; \
     if [ ! -s "$ODOO_REQS" ]; then \
         rm -f "$ODOO_REQS"; \
         curl -sSL -o "$ODOO_REQS" \
-            "https://raw.githubusercontent.com/${ODOO_SOURCE}/${ODOO_VERSION}/requirements.txt"; \
+            "https://raw.githubusercontent.com/${ODOO_SOURCE}/${ODOO_REF}/requirements.txt"; \
     fi; \
     uv pip install \
     --override /tmp/openspp-requirements.txt \
@@ -85,11 +88,11 @@ RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
 RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
     --mount=type=cache,target=/tmp/downloads,sharing=locked \
     set -eux; \
-    ODOO_TARBALL="/tmp/downloads/odoo-${ODOO_VERSION}.tar.gz"; \
+    ODOO_TARBALL="/tmp/downloads/odoo-${ODOO_REF}.tar.gz"; \
     if [ ! -f "$ODOO_TARBALL" ] || ! gzip -t "$ODOO_TARBALL" 2>/dev/null; then \
         rm -f "$ODOO_TARBALL"; \
         curl -sSL -o "$ODOO_TARBALL" \
-            "https://github.com/${ODOO_SOURCE}/archive/refs/heads/${ODOO_VERSION}.tar.gz"; \
+            "https://github.com/${ODOO_SOURCE}/archive/${ODOO_REF}.tar.gz"; \
     fi; \
     mkdir -p /opt/odoo; \
     tar -xzf "$ODOO_TARBALL" -C /opt/odoo --strip-components=1; \
@@ -105,12 +108,12 @@ RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
 # docker build --build-arg OCA_SERVER_UX_REF=<sha> ...
 # Declared here rather than at the top of the stage so that changing a ref
 # only invalidates the download layer below.
-ARG OCA_SERVER_UX_REF=19.0
-ARG OCA_SERVER_TOOLS_REF=19.0
-ARG ODOO_JOB_WORKER_REF=19.0
-ARG OCA_SERVER_BACKEND_REF=19.0
-ARG OCA_REST_FRAMEWORK_REF=19.0
-ARG MUK_IT_REF=19.0
+ARG OCA_SERVER_UX_REF=25dd9618a3c36ffd06cfc1f84ffd43e97bec7249
+ARG OCA_SERVER_TOOLS_REF=644fc31fabbd9ad5e1ca098a9f8c561c9604d24a
+ARG ODOO_JOB_WORKER_REF=d71e6de09adf96ea45f1ce8491bb01ee23339b26
+ARG OCA_SERVER_BACKEND_REF=e5cfe99559714192a2e5847d4b3c38a5f830a511
+ARG OCA_REST_FRAMEWORK_REF=71764000036fdbd7f123913312e43ab9b4af3c89
+ARG MUK_IT_REF=5432765511b6823d66330d07f1cd393d2a82a6f5
 
 # Download OCA dependencies in builder (cache tarballs to avoid re-downloading)
 RUN --mount=type=cache,target=/tmp/downloads,sharing=locked \
@@ -150,15 +153,12 @@ RUN python -m compileall -q /opt/venv/lib/ || true
 # =============================================================================
 # Stage 2: Runtime - Minimal image with only runtime dependencies
 # =============================================================================
-FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
+FROM ${PYTHON_BASE} AS runtime
 
 ARG TARGETARCH
 ARG WKHTMLTOPDF_VERSION=0.12.6.1
 ARG WKHTMLTOPDF_AMD64_CHECKSUM='98ba0d157b50d36f23bd0dedf4c0aa28c7b0c50fcdcdc54aa5b6bbba81a3941d'
 ARG WKHTMLTOPDF_ARM64_CHECKSUM='b6606157b27c13e044d0abbe670301f88de4e1782afca4f9c06a5817f3e03a9c'
-ARG GEOIP_UPDATER_VERSION=7.1.1
-ARG GEOIP_AMD64_CHECKSUM='c4c964b0fabbeac4087636f4fc822a9f8c35204641675d242781a270f739b3e3'
-ARG GEOIP_ARM64_CHECKSUM='687e373348973fd9a9da7e7d8f23b7cac34ad786ea7db71f280c4953f532043c'
 ARG ODOO_VERSION=19.0
 ARG UID=1000
 ARG GID=1000
@@ -225,7 +225,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     # Patch OpenSSL to fix CVE-2025-15467 and CVE-2025-69419 (RCE)
     apt-get upgrade -y libssl3 openssl
 
-# Install wkhtmltopdf and geoipupdate (cache the downloads)
+# Install wkhtmltopdf (cache the download)
 RUN --mount=type=cache,target=/tmp/downloads,sharing=locked \
     set -eux; \
     # wkhtmltopdf
@@ -244,24 +244,7 @@ RUN --mount=type=cache,target=/tmp/downloads,sharing=locked \
             "https://github.com/wkhtmltopdf/packaging/releases/download/${WKHTMLTOPDF_VERSION}-3/wkhtmltox_${WKHTMLTOPDF_VERSION}-3.bookworm_${TARGETARCH}.deb"; \
         echo "${WKHTMLTOPDF_CHECKSUM} ${WKHTMLTOPDF_DEB}" | sha256sum -c -; \
     fi; \
-    apt-get install -y --no-install-recommends "$WKHTMLTOPDF_DEB"; \
-    # geoipupdate
-    if [ "$TARGETARCH" = "arm64" ]; then \
-        GEOIP_CHECKSUM=$GEOIP_ARM64_CHECKSUM; \
-    elif [ "$TARGETARCH" = "amd64" ]; then \
-        GEOIP_CHECKSUM=$GEOIP_AMD64_CHECKSUM; \
-    else \
-        echo "Unsupported architecture for geoipupdate: $TARGETARCH" >&2; \
-        exit 1; \
-    fi; \
-    GEOIP_DEB="/tmp/downloads/geoipupdate_${GEOIP_UPDATER_VERSION}_linux_${TARGETARCH}.deb"; \
-    if [ ! -f "$GEOIP_DEB" ] || ! echo "${GEOIP_CHECKSUM} ${GEOIP_DEB}" | sha256sum -c - >/dev/null 2>&1; then \
-        rm -f "$GEOIP_DEB"; \
-        curl -sSL -o "$GEOIP_DEB" \
-            "https://github.com/maxmind/geoipupdate/releases/download/v${GEOIP_UPDATER_VERSION}/geoipupdate_${GEOIP_UPDATER_VERSION}_linux_${TARGETARCH}.deb"; \
-        echo "${GEOIP_CHECKSUM} ${GEOIP_DEB}" | sha256sum -c -; \
-    fi; \
-    dpkg -i "$GEOIP_DEB"
+    apt-get install -y --no-install-recommends "$WKHTMLTOPDF_DEB"
 
 # Create odoo user and directories
 RUN set -eux; \
@@ -272,6 +255,25 @@ RUN set -eux; \
 
 # Copy virtual environment from builder (includes all pip packages)
 COPY --from=builder /opt/venv /opt/venv
+
+# Package installation belongs in the builder. Do not ship package managers or
+# their vendored dependency copies in the production runtime.
+RUN set -eux; \
+    rm -r \
+        /usr/local/lib/python3.13/ensurepip \
+        /usr/local/lib/python3.13/site-packages/pip \
+        /usr/local/lib/python3.13/site-packages/pip-26.2.2.dist-info \
+        /opt/venv/lib/python3.13/site-packages/pip \
+        /opt/venv/lib/python3.13/site-packages/pip-26.2.2.dist-info; \
+    rm -f \
+        /usr/local/bin/pip \
+        /usr/local/bin/pip3 \
+        /usr/local/bin/pip3.13 \
+        /opt/venv/bin/pip \
+        /opt/venv/bin/pip3 \
+        /opt/venv/bin/pip3.13 \
+        /opt/venv/bin/uv \
+        /opt/venv/bin/uvx
 
 # Copy Odoo installation from builder
 COPY --from=builder /opt/odoo /opt/odoo

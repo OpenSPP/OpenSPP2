@@ -64,94 +64,50 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Install pip-audit
-        run: pip install 'pip-audit==2.8.0'
-
-      - name: Combine requirements files
+      - name: Build Python dependency environment for audit
         run: |
-          # Combine all requirements files, dedup, strip VCS/URL lines
-          find . -name "requirements*.txt" -not -path "*/\.*" -not -path "*/.venv/*" \
-            | xargs cat \
-            | sort -u \
-            | grep -v "^#" \
-            | grep -v "^$" \
-            | grep -v "^-e " \
-            > /tmp/all-requirements.txt
-
-          # Extract Python dependencies from Odoo __manifest__.py files.
-          # These declare dependencies via external_dependencies.python
-          # that are not listed in requirements.txt files.
-          python3 -c "
-          import ast, glob
-          packages = set()
-          for path in glob.glob('./**/__manifest__.py', recursive=True):
-              try:
-                  with open(path) as f:
-                      manifest = ast.literal_eval(f.read())
-                  for pkg in manifest.get('external_dependencies', {}).get('python', []):
-                      packages.add(pkg)
-              except Exception:
-                  pass
-          for pkg in sorted(packages):
-              print(pkg)
-          " >> /tmp/all-requirements.txt || true
-
-          # Re-dedup after adding manifest deps
-          sort -u /tmp/all-requirements.txt > /tmp/all-requirements-dedup.txt
-          mv /tmp/all-requirements-dedup.txt /tmp/all-requirements.txt
-
-          # Separate VCS/URL lines and warn about them
-          grep -E "^(git\+|https?://|svn\+|hg\+)" /tmp/all-requirements.txt > /tmp/vcs-lines.txt || true
-          if [ -s /tmp/vcs-lines.txt ]; then
-            echo "::warning::Skipping VCS/URL dependencies (cannot be audited):"
-            cat /tmp/vcs-lines.txt | while read -r line; do
-              echo "::warning::  $line"
-            done
-          fi
-
-          # Filter out VCS/URL lines and packages with native build deps
-          grep -vE "^(git\+|https?://|svn\+|hg\+)" /tmp/all-requirements.txt \
-            | grep -iv "^Fiona" \
-            | grep -iv "^GDAL" \
-            > /tmp/clean-requirements.txt || true
-
-          if [ -s /tmp/vcs-lines.txt ] || grep -qiE "^(Fiona|GDAL)" /tmp/all-requirements.txt; then
-            echo "::warning::Fiona/GDAL excluded (require native GDAL/libgdal-dev build dependencies)"
-          fi
+          docker build \
+            -f docker/Dockerfile \
+            --target builder \
+            -t openspp:dependency-scan \
+            .
 
       - name: Run pip-audit
         run: |
-          pip-audit \
-            -r /tmp/clean-requirements.txt \
-            --format json \
-            --output pip-audit-results.json \
-            2>&1 || PIP_AUDIT_EXIT=$?
-
-          # Show human-readable output
-          pip-audit \
-            -r /tmp/clean-requirements.txt \
-            --format columns \
-            2>&1 || true
-
-          if [ "${PIP_AUDIT_EXIT:-0}" -ne 0 ]; then
-            echo "::warning::pip-audit found vulnerabilities (see output above)"
-          fi
+          # Install the audit tool outside the application virtualenv, then audit
+          # the resolved Python 3.13 application distributions before they are copied
+          # into the runtime stage and installer tooling is stripped. This includes
+          # Odoo's requirements and installed VCS distributions where advisory
+          # metadata is available.
+          # Trivy covers the runtime image's OS packages and native libraries.
+          docker run --rm \
+            --user root \
+            --entrypoint /bin/bash \
+            openspp:dependency-scan \
+            -euo pipefail -c '
+              site_packages=$(/opt/venv/bin/python -c "import site; print(site.getsitepackages()[0])")
+              for vulnerability_service in pypi osv; do
+                echo "::group::pip-audit: $vulnerability_service"
+                PIPAPI_PYTHON_LOCATION=/opt/venv/bin/python \
+                  /opt/venv/bin/uv tool run --from pip-audit==2.10.1 pip-audit \
+                  --path "$site_packages" \
+                  --vulnerability-service "$vulnerability_service" \
+                  --progress-spinner off
+                echo "::endgroup::"
+              done
+            '
 
       - name: Run npm audit
         if: hashFiles('**/package-lock.json') != ''
         run: |
-          for lockfile in $(find . -name "package-lock.json" -not -path "*/node_modules/*"); do
+          while IFS= read -r -d '' lockfile; do
             dir=$(dirname "$lockfile")
             echo "::group::npm audit: $dir"
             cd "$dir"
             npm audit --audit-level=high
             cd "$GITHUB_WORKSPACE"
             echo "::endgroup::"
-          done
+          done < <(find . -name "package-lock.json" -not -path "*/node_modules/*" -print0)
 
   # ===========================================================================
   # Semgrep - Static analysis with custom Odoo rules
@@ -184,7 +140,7 @@ jobs:
             --exclude scripts/ \
             2>&1 || true
 
-          exit ${SEMGREP_EXIT:-0}
+          exit "${SEMGREP_EXIT:-0}"
 
       - name: Strip nosemgrep-suppressed findings from SARIF
         if: always()
@@ -233,21 +189,28 @@ jobs:
         run: python scripts/audit-api-auth.py --strict
 
   # ===========================================================================
-  # Trivy - Container image and filesystem scan (push + schedule only)
+  # Trivy - Container image and filesystem scan
+  # The image scan covers the OpenSPP runtime built by docker/Dockerfile. External
+  # production sidecars (Traefik, PostGIS, ClamAV, nginx, and Fluentd) are not pulled
+  # into pull-request jobs because their moving multi-architecture tags are not a
+  # reproducible gate. Review and scan those upstream images when their tags change.
   # ===========================================================================
   trivy:
     name: Container Scan (Trivy)
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' || github.event_name == 'schedule'
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run Trivy filesystem scan
-        uses: aquasecurity/trivy-action@master
+      - name: Validate security scanning policy
+        run: python3 .github/tests/test_security_scanning.py
+
+      - name: Report all Trivy filesystem findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scanners: misconfig,vuln
           severity: CRITICAL,HIGH
+          exit-code: "0"
           trivyignores: .trivyignore.yaml
           format: sarif
           output: trivy-fs-results.sarif
@@ -268,11 +231,13 @@ jobs:
             -t openspp:scan \
             .
 
-      - name: Run Trivy image scan
-        uses: aquasecurity/trivy-action@master
+      - name: Report all Trivy image findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: openspp:scan
+          scanners: vuln
           severity: CRITICAL,HIGH
+          exit-code: "0"
           trivyignores: .trivyignore.yaml
           format: sarif
           output: trivy-image-results.sarif
@@ -284,3 +249,59 @@ jobs:
           sarif_file: trivy-image-results.sarif
           category: trivy-image
         continue-on-error: true
+
+      # Debian can publish HIGH/CRITICAL advisories before a patched package exists.
+      # Keep those findings visible in SARIF, but block merges only when an upstream
+      # fix is available. Reviewed exceptions remain narrower than this policy and
+      # must carry an expired_at review limit in .trivyignore.yaml.
+      - name: Gate on fixable Trivy filesystem vulnerabilities
+        id: trivy-fs-vuln-gate
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore.yaml
+          format: table
+
+      - name: Gate on Trivy filesystem misconfigurations
+        id: trivy-fs-misconfig-gate
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scanners: misconfig
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          trivyignores: .trivyignore.yaml
+          format: table
+
+      - name: Gate on fixable Trivy image findings
+        id: trivy-image-gate
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: openspp:scan
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore.yaml
+          format: table
+
+      - name: Enforce Trivy gates
+        if: always()
+        env:
+          FS_VULN_OUTCOME: ${{ steps.trivy-fs-vuln-gate.outcome }}
+          FS_MISCONFIG_OUTCOME: ${{ steps.trivy-fs-misconfig-gate.outcome }}
+          IMAGE_OUTCOME: ${{ steps.trivy-image-gate.outcome }}
+        run: |
+          if [[ "$FS_VULN_OUTCOME" == "failure" \
+            || "$FS_MISCONFIG_OUTCOME" == "failure" \
+            || "$IMAGE_OUTCOME" == "failure" ]]; then
+            echo "Fixable HIGH or CRITICAL Trivy findings must be remediated or reviewed."
+            exit 1
+          fi
