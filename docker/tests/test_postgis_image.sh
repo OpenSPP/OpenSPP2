@@ -18,7 +18,7 @@ trap cleanup EXIT
 
 printf 'Checking PostgreSQL binary version\n'
 postgres_version=$(docker run --rm --platform linux/amd64 --entrypoint postgres "$image_ref" --version)
-if [[ "$postgres_version" != 'postgres (PostgreSQL) 18.6' ]]; then
+if [[ ! "$postgres_version" =~ ^postgres\ \(PostgreSQL\)\ 18\.[0-9]+$ ]]; then
 	printf 'Unexpected PostgreSQL version: %s\n' "$postgres_version" >&2
 	exit 1
 fi
@@ -51,9 +51,9 @@ fi
 
 printf 'Checking PostGIS extensions and spatial functions\n'
 extensions=$(docker exec "$container_name" psql -U odoo -d openspp -Atqc \
-	"SELECT string_agg(name, ',' ORDER BY name) FROM pg_available_extensions WHERE name IN ('address_standardizer', 'postgis', 'postgis_tiger_geocoder')")
-if [[ "$extensions" != 'address_standardizer,postgis,postgis_tiger_geocoder' ]]; then
-	printf 'Expected PostGIS 3.6 extensions are unavailable: %s\n' "$extensions" >&2
+	"SELECT string_agg(name, ',' ORDER BY name) FROM pg_available_extensions WHERE name IN ('postgis', 'postgis_topology')")
+if [[ "$extensions" != 'postgis,postgis_topology' ]]; then
+	printf 'Expected PostGIS extensions are unavailable: %s\n' "$extensions" >&2
 	exit 1
 fi
 
@@ -70,7 +70,7 @@ docker exec "$container_name" psql -v ON_ERROR_STOP=1 -U odoo -d openspp -q \
 
 postgis_version=$(docker exec "$container_name" psql -U odoo -d openspp -Atqc \
 	'SELECT PostGIS_Lib_Version()')
-if [[ "$postgis_version" != '3.6.4' ]]; then
+if [[ ! "$postgis_version" =~ ^3\.7\.[0-9]+$ ]]; then
 	printf 'Unexpected PostGIS version: %s\n' "$postgis_version" >&2
 	exit 1
 fi

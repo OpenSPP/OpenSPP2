@@ -191,7 +191,7 @@ jobs:
   # ===========================================================================
   # Trivy - Container image and filesystem scan
   # The image scan covers the OpenSPP runtime built by docker/Dockerfile. The
-  # patched PostGIS image is checked separately below. Other external sidecars
+  # official PostGIS image is checked separately below. Other external sidecars
   # (Traefik, ClamAV, nginx, and Fluentd) use upstream images that are not pulled
   # into pull-request jobs. Review and scan them when their tags change.
   # ===========================================================================
@@ -312,16 +312,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build patched PostGIS image
-        run: docker build --platform linux/amd64 -f docker/postgis/Dockerfile -t openspp-postgis:scan .
+      - name: Pull official PostGIS image
+        run: docker pull --platform linux/amd64 postgis/postgis:18-3.7-alpine
 
       - name: Test PostGIS compatibility
-        run: docker/tests/test_postgis_image.sh openspp-postgis:scan
+        run: docker/tests/test_postgis_image.sh postgis/postgis:18-3.7-alpine
+
+      - name: Test existing PostGIS 3.6 volume upgrade
+        run: |
+          docker/tests/test_postgis_upgrade.sh \
+            postgis/postgis:18-3.6-alpine@sha256:c53a483fc274072dfa02cd491efa79f3c8ae0a10774a0ece6c9c53b6a632cdef \
+            postgis/postgis:18-3.7-alpine
 
       - name: Report all PostGIS image findings
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: openspp-postgis:scan
+          image-ref: postgis/postgis:18-3.7-alpine
           scanners: vuln
           severity: CRITICAL,HIGH
           exit-code: "0"
@@ -339,7 +345,7 @@ jobs:
       - name: Gate on fixable PostGIS OS findings
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: openspp-postgis:scan
+          image-ref: postgis/postgis:18-3.7-alpine
           scanners: vuln
           vuln-type: os
           severity: CRITICAL,HIGH

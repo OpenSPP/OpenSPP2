@@ -25,26 +25,34 @@ def job(name: str) -> str:
 
 
 class SecurityWorkflowTest(unittest.TestCase):
-    def test_postgis_image_is_built_smoked_and_scanned(self) -> None:
+    def test_official_postgis_image_is_smoked_and_scanned(self) -> None:
         postgis = job("postgis-scan")
 
-        self.assertIn("docker/postgis/Dockerfile", postgis)
-        self.assertIn("docker/tests/test_postgis_image.sh openspp-postgis:scan", postgis)
-        self.assertIn("image-ref: openspp-postgis:scan", postgis)
+        self.assertIn("docker pull --platform linux/amd64 postgis/postgis:18-3.7-alpine", postgis)
+        self.assertIn("docker/tests/test_postgis_image.sh postgis/postgis:18-3.7-alpine", postgis)
+        self.assertIn("docker/tests/test_postgis_upgrade.sh", postgis)
+        self.assertIn("image-ref: postgis/postgis:18-3.7-alpine", postgis)
         self.assertIn("output: trivy-postgis-results.sarif", postgis)
         self.assertIn("vuln-type: os", postgis)
         self.assertIn("ignore-unfixed: true", postgis)
         self.assertIn('exit-code: "1"', postgis)
+        self.assertNotIn("docker build", postgis)
 
-    def test_compose_uses_the_patched_postgis_image(self) -> None:
+    def test_compose_and_ci_use_official_postgis_37(self) -> None:
         for compose_file in (
             "docker-compose.yml",
             "docker/docker-compose.production.yml",
             "docker/docker-compose.nginx.yml",
         ):
             compose = (ROOT / compose_file).read_text()
-            self.assertIn("dockerfile: docker/postgis/Dockerfile", compose)
-            self.assertNotIn("image: postgis/postgis:18-3.6-alpine", compose)
+            self.assertIn("image: postgis/postgis:18-3.7-alpine", compose)
+            self.assertNotIn("openspp-postgis:", compose)
+            self.assertNotIn("dockerfile: docker/postgis/Dockerfile", compose)
+
+        for workflow in ("ci.yml", "ci-full.yml"):
+            ci = (ROOT / ".github/workflows" / workflow).read_text()
+            self.assertIn("image: postgis/postgis:18-3.7-alpine", ci)
+            self.assertNotIn("image: postgis/postgis:18-3.6-alpine", ci)
 
     def test_dependency_scan_audits_the_built_application_environment(self) -> None:
         dependency_scan = job("dependency-scan")
@@ -91,12 +99,8 @@ class SecurityWorkflowTest(unittest.TestCase):
 
 
 class TrivyIgnoreTest(unittest.TestCase):
-    def test_postgis_root_exception_is_scoped_and_reviewable(self) -> None:
-        self.assertRegex(
-            TRIVY_IGNORE,
-            r"(?s)misconfigurations:\s*- id: DS-0002\s+paths:\s*"
-            r"- docker/postgis/Dockerfile\s+expired_at: 2027-03-14\s+statement:",
-        )
+    def test_no_custom_postgis_image_exception_remains(self) -> None:
+        self.assertNotIn("docker/postgis/Dockerfile", TRIVY_IGNORE)
 
     def test_ignore_schema_uses_trivys_expiration_field(self) -> None:
         self.assertNotIn("expiry_date:", TRIVY_IGNORE)
