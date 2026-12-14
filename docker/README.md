@@ -22,6 +22,7 @@ See [Production Deployment](#production-deployment) below.
 | File                                 | Description                                       |
 | ------------------------------------ | ------------------------------------------------- |
 | `Dockerfile`                         | Multi-stage build for OpenSPP                     |
+| `postgis/Dockerfile`                 | PostGIS 3.6 image with current Alpine packages    |
 | `docker-compose.production.yml`      | Production stack (Traefik + Odoo + Queue Worker)  |
 | `docker-compose.nginx.yml`           | Production stack (Nginx + Certbot + Fluentd)      |
 | `.env.production.example`            | Production configuration template                 |
@@ -68,6 +69,27 @@ Internet -> Nginx (SSL) -> Odoo (workers) -> PostgreSQL
 - VPS with Docker and Docker Compose v2
 - Domain name pointing to your VPS
 - PostgreSQL 16+ (local or managed like RDS)
+
+### PostGIS image maintenance
+
+The local database and backup services build `openspp-postgis:18-3.6-alpine-patched`
+from `postgis/Dockerfile`. It pins the amd64 upstream PostgreSQL 18/PostGIS 3.6 image
+and upgrades its Alpine packages at build time. Compose builds it when starting those
+services, so deployments need access to Alpine's package repositories. Docker can reuse
+the cached upgrade layer. Refresh package updates with
+`docker compose -f docker/docker-compose.production.yml build --no-cache db backup` (or
+the Nginx compose file) before redeploying. The security workflow builds the same
+Dockerfile, checks PostgreSQL/PostGIS spatial backup and restore, reports all
+HIGH/CRITICAL image findings, and blocks fixable HIGH/CRITICAL Alpine package findings.
+The GitHub Actions database service containers still use the upstream image because
+service containers start before workflow build steps. The full image report also
+includes findings in bundled binaries such as `gosu`. The Alpine package upgrade does
+not replace those binaries.
+
+This is a patch bridge for PostGIS 3.6. Revisit the pinned base digest and the scanner
+results regularly. Moving to PostGIS 3.7 needs a separate database migration and
+extension compatibility review, particularly for installations using
+`postgis_tiger_geocoder` or `address_standardizer`.
 
 ### Sizing Guide
 

@@ -45,7 +45,11 @@
 services:
   # PostgreSQL Database - shared by all profiles
   db:
-    image: postgis/postgis:18-3.6-alpine
+    image: openspp-postgis:18-3.6-alpine-patched
+    build:
+      context: .
+      dockerfile: docker/postgis/Dockerfile
+    pull_policy: build
     platform: linux/amd64 # Use Rosetta 2 on Apple Silicon
     command:
       - postgres

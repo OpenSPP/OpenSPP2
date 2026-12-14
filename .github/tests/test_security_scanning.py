@@ -25,6 +25,27 @@ def job(name: str) -> str:
 
 
 class SecurityWorkflowTest(unittest.TestCase):
+    def test_postgis_image_is_built_smoked_and_scanned(self) -> None:
+        postgis = job("postgis-scan")
+
+        self.assertIn("docker/postgis/Dockerfile", postgis)
+        self.assertIn("docker/tests/test_postgis_image.sh openspp-postgis:scan", postgis)
+        self.assertIn("image-ref: openspp-postgis:scan", postgis)
+        self.assertIn("output: trivy-postgis-results.sarif", postgis)
+        self.assertIn("vuln-type: os", postgis)
+        self.assertIn("ignore-unfixed: true", postgis)
+        self.assertIn('exit-code: "1"', postgis)
+
+    def test_compose_uses_the_patched_postgis_image(self) -> None:
+        for compose_file in (
+            "docker-compose.yml",
+            "docker/docker-compose.production.yml",
+            "docker/docker-compose.nginx.yml",
+        ):
+            compose = (ROOT / compose_file).read_text()
+            self.assertIn("dockerfile: docker/postgis/Dockerfile", compose)
+            self.assertNotIn("image: postgis/postgis:18-3.6-alpine", compose)
+
     def test_dependency_scan_audits_the_built_application_environment(self) -> None:
         dependency_scan = job("dependency-scan")
 
@@ -52,7 +73,7 @@ class SecurityWorkflowTest(unittest.TestCase):
         self.assertEqual(trivy.count("exit-code: \"0\""), 2)
         self.assertEqual(trivy.count("ignore-unfixed: true"), 2)
         self.assertIn("--target runtime", trivy)
-        self.assertIn("production sidecars", WORKFLOW)
+        self.assertIn("Other external sidecars", WORKFLOW)
         self.assertNotIn("aquasecurity/trivy-action@master", trivy)
         self.assertEqual(
             len(
