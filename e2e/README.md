@@ -50,7 +50,7 @@ defined in the repo root's `docker-compose.yml`:
 
 ```bash
 docker compose --profile e2e build e2e-volumes-init e2e-runner
-docker compose --profile e2e up -d db openspp
+docker compose --profile e2e up -d --wait db openspp
 docker compose --profile e2e run --rm e2e-runner
 ```
 
