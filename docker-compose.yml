@@ -253,6 +253,19 @@ services:
     # Entrypoint will be overridden by test_single_module.sh
     entrypoint: ["echo", "Use ./scripts/test_single_module.sh to run tests"]
 
+  # Initialize E2E artifact volumes before the non-root test runner starts.
+  e2e-volumes-init:
+    build:
+      context: ./e2e
+      dockerfile: Dockerfile
+    profiles:
+      - e2e
+    user: root
+    command: ["chown", "-R", "pwuser:pwuser", "/app/reports", "/snapshots"]
+    volumes:
+      - ./e2e/reports:/app/reports
+      - e2e_snapshots:/snapshots
+
   # E2E Test Runner - Playwright + ffmpeg + psql
   # Used for e2e tests and screenshot generation
   e2e-runner:
@@ -262,6 +275,8 @@ services:
     profiles:
       - e2e
     depends_on:
+      e2e-volumes-init:
+        condition: service_completed_successfully
       openspp:
         condition: service_healthy
     environment:
