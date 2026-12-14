@@ -7,9 +7,17 @@ from unittest.mock import MagicMock
 
 from odoo.tests import tagged
 
-from fastapi import APIRouter
+from fastapi import APIRouter, FastAPI
 
 from .common import DCIServerCommon
+
+try:
+    from fastapi.routing import iter_route_contexts
+except ImportError:
+    # FastAPI before 0.137 flattened included routers into app.routes, so the
+    # flat sequence already contains every effective route.
+    def iter_route_contexts(routes):
+        return iter(routes)
 
 
 def _run(coro):
@@ -129,6 +137,19 @@ class TestSppDciServerEndpoint(DCIServerCommon):
         super().setUp()
         self.Endpoint = self.env["fastapi.endpoint"]
 
+    @staticmethod
+    def _collect_router_paths(routers):
+        """Compose endpoint routers into a FastAPI app and return effective HTTP route paths."""
+        app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+        for router in routers:
+            if isinstance(router, APIRouter):
+                app.include_router(router=router)
+        return [
+            path
+            for route in iter_route_contexts(app.routes)
+            if getattr(route, "methods", None) and (path := getattr(route, "path", ""))
+        ]
+
     def test_dci_api_app_choice_is_registered(self):
         """The selection_add must add 'dci_api' to fastapi.endpoint.app."""
         field = self.Endpoint._fields["app"]
@@ -147,11 +168,7 @@ class TestSppDciServerEndpoint(DCIServerCommon):
                 "root_path": "/test-dci-spec",
             }
         )
-        all_paths = []
-        for router in endpoint._get_fastapi_routers():
-            if isinstance(router, APIRouter):
-                for route in router.routes:
-                    all_paths.append(getattr(route, "path", ""))
+        all_paths = self._collect_router_paths(endpoint._get_fastapi_routers())
         self.assertIn("/registry/sync/search", all_paths, f"spec path missing: {all_paths}")
         # Backward-compatible long form is still served
         self.assertIn("/social/registry/sync/search", all_paths)
@@ -165,13 +182,8 @@ class TestSppDciServerEndpoint(DCIServerCommon):
                 "root_path": "/test-dci",
             }
         )
-        routers = endpoint._get_fastapi_routers()
+        all_paths = self._collect_router_paths(endpoint._get_fastapi_routers())
         # Find the JWKS router by checking for the well-known path.
-        all_paths = []
-        for router in routers:
-            if isinstance(router, APIRouter):
-                for route in router.routes:
-                    all_paths.append(getattr(route, "path", ""))
         self.assertTrue(
             any("/.well-known/jwks.json" in p for p in all_paths),
             f"JWKS path not found in DCI router paths: {all_paths}",
