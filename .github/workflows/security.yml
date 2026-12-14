@@ -329,7 +329,7 @@ jobs:
           output: trivy-postgis-results.sarif
 
       - name: Upload PostGIS image SARIF
-        if: always()
+        if: always() && hashFiles('trivy-postgis-results.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: trivy-postgis-results.sarif

@@ -33,7 +33,11 @@ docker run -d --rm --platform linux/amd64 \
 printf 'Waiting for PostgreSQL startup\n'
 ready=0
 for _ in {1..60}; do
-	if docker exec "$container_name" psql -U odoo -d openspp -Atqc 'SELECT 1' >/dev/null 2>&1; then
+	# The entrypoint first runs a temporary server to install PostGIS. Wait for
+	# that initialization to finish before querying the final server.
+	startup_log=$(docker logs "$container_name" 2>&1)
+	if [[ "$startup_log" == *'PostgreSQL init process complete; ready for start up.'* ]] &&
+		docker exec "$container_name" psql -U odoo -d openspp -Atqc 'SELECT 1' >/dev/null 2>&1; then
 		ready=1
 		break
 	fi
@@ -53,8 +57,14 @@ if [[ "$extensions" != 'address_standardizer,postgis,postgis_tiger_geocoder' ]];
 	exit 1
 fi
 
+installed_postgis=$(docker exec "$container_name" psql -U odoo -d openspp -Atqc \
+	"SELECT extname FROM pg_extension WHERE extname = 'postgis'")
+if [[ "$installed_postgis" != 'postgis' ]]; then
+	printf 'PostGIS was not installed by database initialization\n' >&2
+	exit 1
+fi
+
 docker exec "$container_name" psql -v ON_ERROR_STOP=1 -U odoo -d openspp -q \
-	-c 'CREATE EXTENSION IF NOT EXISTS postgis' \
 	-c 'CREATE TABLE postgis_smoke (id integer PRIMARY KEY, geom geometry(Point, 4326))' \
 	-c 'INSERT INTO postgis_smoke VALUES (1, ST_SetSRID(ST_MakePoint(1, 2), 4326))' >/dev/null
 
