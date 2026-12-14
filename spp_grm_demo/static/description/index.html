@@ -455,6 +455,14 @@ range, and resolution percentages</li>
 </tr>
 </tbody>
 </table>
+<p>Before upgrading a non-demo database, staff using the built-in
+<tt class="docutils literal">spp_grm_demo</tt> accounts must move to individually assigned real
+accounts. Reassign active work and approvals, and verify a separate
+active administrator account. Archiving identifies these built-in user
+records by XML ID (<tt class="docutils literal">spp_grm_demo.demo_user_grm_manager</tt>,
+<tt class="docutils literal">spp_grm_demo.demo_user_grm_officer</tt>), so they are still archived even
+if renamed or given a new login or password. Do not reactivate built-in
+demo accounts in production.</p>
 <p>On databases installed without demo data, <tt class="docutils literal">post_init_hook</tt> (and the
 <tt class="docutils literal">19.0.2.0.1</tt> post-migration on <tt class="docutils literal"><span class="pre">-u</span> spp_grm_demo</tt> upgrades from
 earlier versions) archives <tt class="docutils literal">demo_grm_manager</tt> and <tt class="docutils literal">demo_grm_officer</tt>

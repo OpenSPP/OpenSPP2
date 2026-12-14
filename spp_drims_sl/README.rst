@@ -142,6 +142,17 @@ access rules defined. All data records use ``noupdate="1"`` to prevent
 overwriting during module upgrades, except company configuration which
 uses ``noupdate="0"`` to allow updates.
 
+Before upgrading a non-demo database, staff using the built-in
+``spp_drims_sl`` accounts must move to individually assigned real
+accounts. Reassign active work and approvals, verify a separate active
+administrator account, and verify a real active national approver is
+configured on ``DRIMS: Large Value (3-Tier)`` /
+``National Approval (DMC)`` under **Approvals > Configuration > Approval
+Definitions**. Archiving identifies these built-in user records by XML
+ID (``spp_drims_sl.user_*``), so they are still archived even if renamed
+or given a new login or password. Do not reactivate built-in demo
+accounts in production.
+
 On databases installed without demo data, ``post_init_hook`` (and the
 ``19.0.2.0.1`` post-migration on ``-u spp_drims_sl`` upgrades from
 pre-fix versions) archives all 14 default-credential demo users,

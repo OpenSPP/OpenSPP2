@@ -10,6 +10,7 @@ archived; on a demo/evaluation database they must stay active. The module's
 import importlib.util
 from pathlib import Path
 
+from odoo.exceptions import UserError
 from odoo.modules.module import get_manifest
 from odoo.tests import TransactionCase, tagged
 
@@ -47,8 +48,41 @@ class TestMisDemoUserSafety(TransactionCase):
         spec.loader.exec_module(migration)
         return migration
 
-    def _minimal_cr_generator_vals(self, name):
-        return {
+    def _cr_validators(self):
+        return (
+            self.env.ref("spp_mis_demo_v2.demo_user_cr_local_validator"),
+            self.env.ref("spp_mis_demo_v2.demo_user_cr_hq_validator"),
+        )
+
+    def _set_validators_active(self, local_active, hq_active):
+        local_validator, hq_validator = self._cr_validators()
+        local_validator.active = local_active
+        hq_validator.active = hq_active
+        self.env.flush_all()
+        self.env["res.groups"].invalidate_model(["user_ids"])
+        return local_validator, hq_validator
+
+    def _write_snapshot(self):
+        return (
+            self.env.company.mis_demo_loaded,
+            self.env["spp.program"].search_count([]),
+            self.env["spp.change.request"].search_count([]),
+            self.env["spp.vocabulary.code"].search_count(
+                [("namespace_uri", "=", "urn:openspp:vocab:cr_document_type")]
+            ),
+        )
+
+    def _assert_validator_error(self, error, expected_tokens):
+        message = str(error)
+        message_lower = message.lower()
+        for token in expected_tokens:
+            self.assertIn(token, message)
+        self.assertIn("non-production", message_lower)
+        self.assertTrue("create_change_requests" in message or "create change requests" in message_lower)
+        self.assertNotIn("password", message_lower)
+
+    def _minimal_cr_generator_vals(self, name, **overrides):
+        vals = {
             "name": name,
             "create_demo_programs": False,
             "enroll_demo_stories": False,
@@ -64,6 +98,8 @@ class TestMisDemoUserSafety(TransactionCase):
             "load_geographic_data": False,
             "locale_origin": self.env.ref("base.us").id,
         }
+        vals.update(overrides)
+        return vals
 
     def test_all_default_users_present(self):
         users = self._default_users()
@@ -225,10 +261,104 @@ class TestMisDemoUserSafety(TransactionCase):
             "19.0.2.1.6 post-migration must keep MIS demo users active when demo is enabled",
         )
 
+    def test_cr_generation_fails_before_writes_when_validators_inactive(self):
+        """With either or both CR validators inactive, CR generation fails early with zero writes."""
+        cases = (
+            (False, False, ("demo_cr_local_validator", "demo_cr_hq_validator")),
+            (False, True, ("demo_cr_local_validator",)),
+            (True, False, ("demo_cr_hq_validator",)),
+        )
+        for local_active, hq_active, expected_tokens in cases:
+            with self.subTest(local_active=local_active, hq_active=hq_active):
+                local_validator, hq_validator = self._set_validators_active(local_active, hq_active)
+                snapshot = self._write_snapshot()
+                vals = self._minimal_cr_generator_vals(
+                    f"Test Inactive {local_active}/{hq_active}",
+                    create_demo_programs=True,
+                )
+
+                generator = self.env["spp.mis.demo.generator"].create(vals)
+                with self.assertRaises(UserError) as cm:
+                    generator.action_generate()
+                self._assert_validator_error(cm.exception, expected_tokens)
+                self.assertEqual(generator.state, "draft")
+                self.assertEqual(self._write_snapshot(), snapshot)
+
+                if not local_active and not hq_active:
+                    wizard = self.env["spp.mis.demo.wizard"].create(vals)
+                    with self.assertRaises(UserError) as wizard_cm:
+                        wizard.action_generate_demo_data()
+                    self._assert_validator_error(wizard_cm.exception, expected_tokens)
+                    self.assertEqual(wizard.state, "draft")
+                    self.assertEqual(self._write_snapshot(), snapshot)
+
+                (local_validator | hq_validator).invalidate_recordset(["active"])
+                self.assertEqual(local_validator.active, local_active)
+                self.assertEqual(hq_validator.active, hq_active)
+
+    def _assert_missing_validator_fails(self, xmlid_name):
+        self._set_validators_active(True, True)
+        self.assertTrue(self.env.ref("base.user_admin").active)
+
+        full_xmlid = f"spp_mis_demo_v2.{xmlid_name}"
+        imd = self.env["ir.model.data"].search(
+            [("module", "=", "spp_mis_demo_v2"), ("name", "=", xmlid_name)],
+            limit=1,
+        )
+        self.assertTrue(imd, f"Expected ir.model.data entry for {full_xmlid}")
+        imd.unlink()
+        self.env.registry.clear_cache()
+        self.assertIsNone(self.env.ref(full_xmlid, raise_if_not_found=False))
+
+        snapshot = self._write_snapshot()
+        generator = self.env["spp.mis.demo.generator"].create(
+            self._minimal_cr_generator_vals(f"Test Missing {xmlid_name}", create_demo_programs=True)
+        )
+        with self.assertRaises(UserError) as cm:
+            generator.action_generate()
+        self._assert_validator_error(cm.exception, (full_xmlid,))
+        self.assertEqual(generator.state, "draft")
+        self.assertEqual(self._write_snapshot(), snapshot)
+
+        with self.assertRaises(UserError) as cr_state_cm:
+            generator._set_cr_state(self.env["spp.change.request"], "approved")
+        self._assert_validator_error(cr_state_cm.exception, (full_xmlid,))
+
+    def test_cr_generation_fails_when_local_validator_missing(self):
+        """Missing local CR validator XMLID fails early and never falls back to admin."""
+        self._assert_missing_validator_fails("demo_user_cr_local_validator")
+
+    def test_cr_generation_fails_when_hq_validator_missing(self):
+        """Missing HQ CR validator XMLID fails early and never falls back to admin."""
+        self._assert_missing_validator_fails("demo_user_cr_hq_validator")
+
+    def test_generation_without_change_requests_unaffected_when_validators_inactive(self):
+        """Disabling create_change_requests lets generation complete while validators stay archived."""
+        users = self._default_users()
+        users.active = False
+        self.env.flush_all()
+        self.env["res.groups"].invalidate_model(["user_ids"])
+
+        initial_cr_count = self.env["spp.change.request"].search_count([])
+        generator = self.env["spp.mis.demo.generator"].create(
+            self._minimal_cr_generator_vals(
+                "Test Generation Without CRs",
+                create_demo_programs=True,
+                create_change_requests=False,
+            )
+        )
+        result = generator.action_generate()
+
+        self.assertIsInstance(result, dict)
+        self.assertEqual(generator.state, "completed")
+        self.assertTrue(self.env["spp.program"].search([("name", "=", "Universal Child Grant")], limit=1))
+        self.assertEqual(self.env["spp.change.request"].search_count([]), initial_cr_count)
+        users.invalidate_recordset(["active"])
+        self.assertFalse(any(users.mapped("active")))
+
     def test_deliberate_demo_cr_generation_with_reactivated_validators(self):
         """Ported #356 generator coverage: explicit validator reactivation enables tiered CR demo states."""
-        local_validator = self.env.ref("spp_mis_demo_v2.demo_user_cr_local_validator")
-        hq_validator = self.env.ref("spp_mis_demo_v2.demo_user_cr_hq_validator")
+        local_validator, hq_validator = self._cr_validators()
         other_users = self._default_users() - (local_validator | hq_validator)
         other_users.active = False
         (local_validator | hq_validator).active = True
@@ -240,10 +370,16 @@ class TestMisDemoUserSafety(TransactionCase):
         )
         generator.action_generate()
 
+        self.assertEqual(generator.state, "completed")
         all_crs = self.env["spp.change.request"].search([])
         states_found = set(all_crs.mapped("approval_state"))
         self.assertIn("approved", states_found)
         self.assertIn("pending", states_found)
+        self.assertGreaterEqual(
+            len(all_crs.filtered(lambda cr: cr.approval_state == "approved")),
+            4,
+            "Expected all four approved demo CR stories to complete tiered approval",
+        )
 
         (local_validator | hq_validator).invalidate_recordset(["active"])
         other_users.invalidate_recordset(["active"])

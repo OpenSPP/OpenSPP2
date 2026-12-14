@@ -143,12 +143,19 @@ On databases installed without demo data, ``post_init_hook`` (and the
 ``19.0.2.1.6`` post-migration on ``-u spp_mis_demo_v2`` upgrades from
 ``19.0.2.1.5`` or earlier) archives the seven default-credential MIS
 demo users while leaving ``base.user_admin`` and ``spp_demo`` accounts
-untouched. On demo/evaluation databases (``module.demo`` enabled) they
-stay active. Limitation: on a non-production database installed without
-demo data, deliberate MIS demo change-request generation (tiered
-approvals) and interactive demo logins require explicitly reactivating
-the needed demo accounts (such as ``demo_cr_local_validator`` and
-``demo_cr_hq_validator``) under **Settings > Users**.
+untouched. Move any real staff off those built-in demo accounts before
+upgrading. On demo/evaluation databases (``module.demo`` enabled) they
+stay active. When **Create Change Requests**
+(``create_change_requests``) is enabled, ``action_generate()`` checks
+before writing any data that both ``demo_cr_local_validator``
+(``spp_mis_demo_v2.demo_user_cr_local_validator``) and
+``demo_cr_hq_validator`` (``spp_mis_demo_v2.demo_user_cr_hq_validator``)
+exist and are active, raising a ``UserError`` otherwise with no admin
+fallback or implicit reactivation. On a non-production instance
+installed without demo data, activate those validator accounts under
+**Settings > Users** on isolated demo systems only, or disable **Create
+Change Requests** (``create_change_requests=False``) to generate the
+remaining MIS demo data.
 
 Extension Points
 ~~~~~~~~~~~~~~~~
@@ -187,18 +194,24 @@ Changelog
   ``post_init_hook`` (composed with demo-variable activation), keeping
   them active only when demo data is enabled, and drop
   ``Production/Stable`` (``development_status`` changed to ``Alpha``)
-  because this is a demo-only bundle. Upgrade note: the ``19.0.2.1.6``
+  because this is a demo-only bundle. Upgrade note: move any real staff
+  off those built-in demo accounts before upgrading. The ``19.0.2.1.6``
   post-migration archives those same accounts on ``-u spp_mis_demo_v2``
   from ``19.0.2.1.5`` or earlier (since ``post_init_hook`` does not run
   on upgrade), is idempotent on repeated runs, leaves
   ``base.user_admin`` and ``spp_demo`` accounts untouched, and is a
-  no-op when demo data is enabled. Limitation on non-demo databases:
-  because the demo change-request generator drives tiered approvals
-  using ``demo_cr_local_validator`` and ``demo_cr_hq_validator``,
-  running deliberate MIS demo CR generation on a non-production database
-  installed without demo data requires explicitly reactivating those
-  demo validator accounts under Settings > Users first (or installing
-  with demo data enabled).
+  no-op when demo data is enabled. Non-demo change-request generation:
+  when ``create_change_requests`` is enabled, ``action_generate()``
+  checks before any writes that both ``demo_cr_local_validator``
+  (``spp_mis_demo_v2.demo_user_cr_local_validator``) and
+  ``demo_cr_hq_validator``
+  (``spp_mis_demo_v2.demo_user_cr_hq_validator``) exist and are active,
+  raising a translated ``UserError`` otherwise without admin fallback or
+  implicit reactivation. On isolated non-production demo instances,
+  activate both validator accounts under Settings > Users (or install
+  with demo data enabled), or disable Create Change Requests
+  (``create_change_requests=False``) to generate the remaining MIS demo
+  data.
 - fix(mis_demo): correct demo municipality selection and household
   member areas for Philippine analytics.
 

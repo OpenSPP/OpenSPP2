@@ -66,6 +66,7 @@ class TestMISDemoGenerator(TransactionCase):
                 "enroll_demo_stories": False,
                 "generate_volume": False,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )
@@ -102,6 +103,7 @@ class TestMISDemoGenerator(TransactionCase):
                 "enroll_demo_stories": True,
                 "generate_volume": False,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )
@@ -119,6 +121,7 @@ class TestMISDemoGenerator(TransactionCase):
                 "enroll_demo_stories": False,
                 "generate_volume": True,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )
@@ -136,6 +139,7 @@ class TestMISDemoGenerator(TransactionCase):
                 "enroll_demo_stories": False,
                 "generate_volume": False,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )
@@ -160,6 +164,7 @@ class TestMISDemoGenerator(TransactionCase):
                 "enroll_demo_stories": False,
                 "generate_volume": False,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )
@@ -187,6 +192,7 @@ class TestMISDemoGenerator(TransactionCase):
                 "enroll_demo_stories": False,
                 "generate_volume": False,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )
@@ -201,6 +207,7 @@ class TestMISDemoGenerator(TransactionCase):
                 "enroll_demo_stories": False,
                 "generate_volume": False,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )
@@ -409,6 +416,7 @@ class TestMISDemoGeneratorWithData(TransactionCase):
                 "enroll_demo_stories": False,
                 "generate_volume": True,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )
@@ -449,6 +457,7 @@ class TestMISDemoGeneratorWithData(TransactionCase):
                 "enroll_demo_stories": False,
                 "generate_volume": True,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )
@@ -814,6 +823,7 @@ class TestDemoStoryHouseholdMembers(TransactionCase):
                 "enroll_demo_stories": False,
                 "generate_volume": False,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )
@@ -844,6 +854,7 @@ class TestDemoStoryHouseholdMembers(TransactionCase):
                 "enroll_demo_stories": False,
                 "generate_volume": False,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )
@@ -879,6 +890,7 @@ class TestDemoStoryHouseholdMembers(TransactionCase):
                 "create_story_payments": True,
                 "generate_volume": False,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )
@@ -918,6 +930,7 @@ class TestDemoStoryHouseholdMembers(TransactionCase):
                 "enroll_demo_stories": False,
                 "generate_volume": False,
                 "create_cycles": False,
+                "create_change_requests": False,
                 "locale_origin": self.test_country.id,
             }
         )

@@ -103,6 +103,15 @@ Group                             Access
 ``spp_drims.group_drims_manager`` Full CRUD
 ================================= =========
 
+Before upgrading a non-demo database, staff using the built-in
+``spp_drims_sl_demo`` accounts must move to individually assigned real
+accounts. Reassign active work and approvals, and verify a separate
+active administrator account (and a real active national approver if
+also upgrading ``spp_drims_sl``). Archiving identifies these built-in
+user records by XML ID (``spp_drims_sl_demo.user_*``), so they are still
+archived even if renamed or given a new login or password. Do not
+reactivate built-in demo accounts in production.
+
 On databases installed without demo data, ``post_init_hook`` (and the
 ``19.0.2.1.1`` post-migration on ``-u spp_drims_sl_demo`` upgrades from
 ``19.0.2.1.0`` or earlier) archives the six default-credential demo

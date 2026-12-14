@@ -73,4 +73,52 @@
             </xpath>
         </field>
     </record>
+
+    <!-- Read-only Program Summary List for users without membership read -->
+    <record id="view_spp_program_scoring_summary_list" model="ir.ui.view">
+        <field name="name">spp.program.list.scoring.summary</field>
+        <field name="model">spp.program</field>
+        <field name="priority">50</field>
+        <field name="arch" type="xml">
+            <list string="Programs" create="0" edit="0" delete="0">
+                <field name="name" />
+                <field name="target_type" />
+                <field
+                    name="company_id"
+                    groups="base.group_multi_company"
+                    optional="hide"
+                />
+                <field name="state" />
+            </list>
+        </field>
+    </record>
+
+    <!-- Read-only Program Summary Form for users without membership read -->
+    <record id="view_spp_program_scoring_summary_form" model="ir.ui.view">
+        <field name="name">spp.program.form.scoring.summary</field>
+        <field name="model">spp.program</field>
+        <field name="priority">50</field>
+        <field name="arch" type="xml">
+            <form string="Program" create="0" edit="0" delete="0">
+                <sheet>
+                    <div class="oe_title">
+                        <h1>
+                            <field name="name" readonly="1" />
+                        </h1>
+                    </div>
+                    <group>
+                        <field name="state" readonly="1" />
+                        <field name="target_type" readonly="1" />
+                        <field
+                            name="company_id"
+                            groups="base.group_multi_company"
+                            options="{'no_open': True}"
+                            readonly="1"
+                        />
+                        <field name="description" readonly="1" />
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
 </odoo>

@@ -552,6 +552,16 @@ Ratnapura</p>
 access rules defined. All data records use <tt class="docutils literal"><span class="pre">noupdate=&quot;1&quot;</span></tt> to prevent
 overwriting during module upgrades, except company configuration which
 uses <tt class="docutils literal"><span class="pre">noupdate=&quot;0&quot;</span></tt> to allow updates.</p>
+<p>Before upgrading a non-demo database, staff using the built-in
+<tt class="docutils literal">spp_drims_sl</tt> accounts must move to individually assigned real
+accounts. Reassign active work and approvals, verify a separate active
+administrator account, and verify a real active national approver is
+configured on <tt class="docutils literal">DRIMS: Large Value <span class="pre">(3-Tier)</span></tt> /
+<tt class="docutils literal">National Approval (DMC)</tt> under <strong>Approvals &gt; Configuration &gt; Approval
+Definitions</strong>. Archiving identifies these built-in user records by XML
+ID (<tt class="docutils literal">spp_drims_sl.user_*</tt>), so they are still archived even if renamed
+or given a new login or password. Do not reactivate built-in demo
+accounts in production.</p>
 <p>On databases installed without demo data, <tt class="docutils literal">post_init_hook</tt> (and the
 <tt class="docutils literal">19.0.2.0.1</tt> post-migration on <tt class="docutils literal"><span class="pre">-u</span> spp_drims_sl</tt> upgrades from
 pre-fix versions) archives all 14 default-credential demo users,

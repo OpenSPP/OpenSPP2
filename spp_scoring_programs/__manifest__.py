@@ -16,8 +16,8 @@
     ],
     "data": [
         "security/ir.model.access.csv",
-        "views/scoring_model_views.xml",
         "views/program_views.xml",
+        "views/scoring_model_views.xml",
     ],
     "assets": {},
     "application": False,

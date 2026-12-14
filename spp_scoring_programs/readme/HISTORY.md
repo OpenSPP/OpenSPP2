@@ -7,6 +7,11 @@
   viewer over RPC, without a program or registry role. Membership access is now
   governed solely by ``spp_programs`` ACLs, as documented; scoring viewers keep
   their scoring-model/result remit and read access to ``spp.program``.
+- fix(ui): add concise read-only ``spp.program`` summary list and form views
+  (public fields only) for users without ``spp.program.membership`` read access
+  when opening linked programs via ``action_view_programs`` or the scoring
+  model ``Programs`` tab, while preserving the normal program views for program
+  staff.
 
 ### 19.0.2.0.0
 

@@ -422,9 +422,50 @@ class SPPMISDemoGenerator(models.TransientModel):
             return False
         return self.env["spp.demo.data.generator"].lookup_gender_id(gender_str)
 
+    CR_DEMO_VALIDATOR_XMLIDS = (
+        "spp_mis_demo_v2.demo_user_cr_local_validator",
+        "spp_mis_demo_v2.demo_user_cr_hq_validator",
+    )
+
+    def _require_cr_demo_validators(self):
+        """Return active (local, hq) MIS CR demo validator users or raise UserError.
+
+        Tiered demo change-request approvals require both explicitly configured
+        validator accounts to exist and be active. Never fall back to admin and
+        never activate archived accounts implicitly.
+        """
+        validators = []
+        unavailable = []
+        for xmlid in self.CR_DEMO_VALIDATOR_XMLIDS:
+            user = self.env.ref(xmlid, raise_if_not_found=False)
+            if not user:
+                unavailable.append(_("%(xmlid)s (missing)", xmlid=xmlid))
+            elif not user.active:
+                unavailable.append(_("%(login)s (%(xmlid)s, inactive)", login=user.login, xmlid=xmlid))
+            else:
+                validators.append(user)
+
+        if unavailable:
+            raise UserError(
+                _(
+                    "Cannot generate MIS demo change requests because required demo "
+                    "validator account(s) are missing or inactive: %(validators)s.\n\n"
+                    "On a non-production instance only, activate both "
+                    "demo_cr_local_validator and demo_cr_hq_validator under "
+                    "Settings > Users (or install with demo data enabled), or "
+                    "disable 'Create Change Requests' (create_change_requests=False) "
+                    "to generate MIS demo data without change requests.",
+                    validators=", ".join(unavailable),
+                )
+            )
+        return tuple(validators)
+
     def action_generate(self):
         """Main entry point for demo data generation."""
         self.ensure_one()
+
+        if self.create_change_requests:
+            self._require_cr_demo_validators()
 
         # Disable notifications during demo data generation
         # This prevents sending emails, SMS, tracking messages, etc.
@@ -2648,8 +2689,8 @@ class SPPMISDemoGenerator(models.TransientModel):
             "supervisor": "spp_demo.demo_supervisor",
             "manager": "spp_demo.demo_manager",
             "admin": "spp_demo.demo_admin",
-            "cr_validator": "spp_mis_demo_v2.demo_user_cr_local_validator",
-            "cr_validator_hq": "spp_mis_demo_v2.demo_user_cr_hq_validator",
+            "cr_validator": self.CR_DEMO_VALIDATOR_XMLIDS[0],
+            "cr_validator_hq": self.CR_DEMO_VALIDATOR_XMLIDS[1],
         }
         xmlid = user_map.get(role)
         if not xmlid:
@@ -2845,6 +2886,8 @@ class SPPMISDemoGenerator(models.TransientModel):
         if "spp.change.request" not in self.env:
             _logger.warning("Change request model not available")
             return created_crs
+
+        self._require_cr_demo_validators()
 
         # Get demo_officer to create CRs (demonstrates access control)
         # CRs created by officer will be visible to officer (own), supervisor, manager
@@ -3087,9 +3130,10 @@ class SPPMISDemoGenerator(models.TransientModel):
         The approval system checks actual user group membership (not just ACL),
         so we must use with_user() to switch to a user with the right role:
         - Submit: demo_officer (requestor)
-        - Approve/Reject/Revision: demo_cr_validator (has CR validator group)
+        - Approve/Reject/Revision: demo_cr_local_validator and demo_cr_hq_validator
 
-        Falls back to admin if demo validator user is not available.
+        Requires both explicitly configured MIS CR demo validators to exist and
+        be active; raises UserError otherwise without falling back to admin.
 
         Args:
             cr: Change request record
@@ -3098,14 +3142,9 @@ class SPPMISDemoGenerator(models.TransientModel):
             rejection_reason: Reason for rejection (for rejected state)
             revision_notes: Notes for revision request (for revision state)
         """
-        # Get validator users for approval actions (approve, reject, revision)
-        # Multi-tier approvals need both local and HQ validators
-        local_validator = self._get_demo_user("cr_validator")
-        hq_validator = self._get_demo_user("cr_validator_hq")
-        # Fall back to admin if no validator users
-        fallback = self.env.ref("base.user_admin", raise_if_not_found=False)
-        local_validator = local_validator or fallback
-        hq_validator = hq_validator or fallback
+        # Multi-tier approvals require both configured active local and HQ validators;
+        # never fall back to admin or activate archived accounts implicitly.
+        local_validator, hq_validator = self._require_cr_demo_validators()
 
         try:
             if target_state == "pending":
