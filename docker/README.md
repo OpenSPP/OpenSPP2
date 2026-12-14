@@ -69,6 +69,44 @@ Internet -> Nginx (SSL) -> Odoo (workers) -> PostgreSQL
 - Domain name pointing to your VPS
 - PostgreSQL 16+ (local or managed like RDS)
 
+### PostGIS 3.7 upgrade
+
+The local database and backup services use the maintained upstream
+`postgis/postgis:18-3.7-alpine` image. It supports amd64. Pull the image before
+redeploying to receive upstream updates. CI uses the same tag for module tests and
+checks a fresh spatial database, a 3.6-to-3.7 volume upgrade, and fixable HIGH/CRITICAL
+operating-system findings.
+
+Existing PostgreSQL 18 volumes need a verified backup and an extension review before
+switching images. Run this query in every application database and in
+`template_postgis`:
+
+```sql
+SELECT extname, extversion FROM pg_extension
+WHERE extname IN (
+  'postgis', 'postgis_topology', 'postgis_tiger_geocoder',
+  'address_standardizer', 'address_standardizer_data_us'
+)
+ORDER BY extname;
+```
+
+The 3.6 image installs `postgis_tiger_geocoder` by default. The 3.7 image does not
+provide it or `address_standardizer`. OpenSPP modules do not use these extensions, but
+an installation may have loaded geocoder data or added a customization. Check for those
+uses before removing either extension. For an unused extension, take and verify a backup
+before removing it with `DROP EXTENSION <name> RESTRICT` on the 3.6 image. Do not use
+`CASCADE`. If an extension is dropped, its own objects and stored data are removed even
+with `RESTRICT`. If an installation uses either extension, keep its existing image until
+the extension and its data have a separate migration plan.
+
+Stop application and backup services, pull the 3.7 image, and start only the database.
+Run the upstream `update-postgis.sh` inside the database container. It updates
+`template_postgis` and `POSTGRES_DB`; pass any other database names as arguments. Verify
+that `postgis` and `postgis_topology` report version 3.7 before starting the
+application. A complete backup and restore rehearsal is recommended for each production
+database. The isolated CI upgrade test covers one spatial table and index, not every
+adopter's database.
+
 ### Sizing Guide
 
 | Scale              | VPS           | Workers | RAM (Odoo) | RAM (DB) |

@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/security.yml").read_text()
 TRIVY_IGNORE = (ROOT / ".trivyignore.yaml").read_text()
+POSTGIS_TRIVY_IGNORE = (ROOT / ".trivyignore-postgis.yaml").read_text()
 
 
 def job(name: str) -> str:
@@ -25,6 +26,64 @@ def job(name: str) -> str:
 
 
 class SecurityWorkflowTest(unittest.TestCase):
+    def test_official_postgis_image_is_smoked_and_scanned(self) -> None:
+        postgis = job("postgis-scan")
+
+        self.assertIn("docker pull --platform linux/amd64 postgis/postgis:18-3.7-alpine", postgis)
+        self.assertIn("docker/tests/test_postgis_image.sh postgis/postgis:18-3.7-alpine", postgis)
+        self.assertIn("docker/tests/test_postgis_upgrade.sh", postgis)
+        self.assertIn("image-ref: postgis/postgis:18-3.7-alpine", postgis)
+        self.assertIn("output: trivy-postgis-results.sarif", postgis)
+        self.assertIn("vuln-type: os", postgis)
+        self.assertIn("ignore-unfixed: true", postgis)
+        self.assertIn('exit-code: "1"', postgis)
+        self.assertNotIn("docker build", postgis)
+
+    def test_temporary_postgis_acceptance_only_affects_the_gate(self) -> None:
+        postgis = job("postgis-scan")
+        report, gate = postgis.split("- name: Gate on fixable PostGIS OS findings", 1)
+
+        self.assertNotIn("trivyignores:", report)
+        self.assertIn("trivyignores: .trivyignore-postgis.yaml", gate)
+        self.assertNotIn(".trivyignore-postgis.yaml", job("trivy"))
+
+        accepted_ids = set(re.findall(r"(?m)^\s*- id:\s*(CVE-\d{4}-\d+)\s*$", POSTGIS_TRIVY_IGNORE))
+        self.assertEqual(
+            accepted_ids,
+            {
+                "CVE-2026-140044",
+                "CVE-2026-119373",
+                "CVE-2026-119374",
+                "CVE-2026-119379",
+            },
+        )
+        self.assertEqual(POSTGIS_TRIVY_IGNORE.count("- id:"), 4)
+        self.assertIn("owner:", POSTGIS_TRIVY_IGNORE)
+        self.assertIn("expires", POSTGIS_TRIVY_IGNORE.lower())
+        for entry in re.split(r"(?m)^\s*- id:\s*", POSTGIS_TRIVY_IGNORE)[1:]:
+            finding_id = entry.splitlines()[0].strip()
+            expiry = re.search(r"(?m)^\s+expired_at:\s*(\d{4}-\d{2}-\d{2})\s*$", entry)
+            self.assertIsNotNone(expiry, f"{finding_id} has no expiry")
+            self.assertEqual(expiry.group(1), "2026-12-21")
+            self.assertGreater(dt.date.fromisoformat(expiry.group(1)), dt.date.today())
+            self.assertRegex(entry, r"(?ms)^\s+statement:\s*\S")
+
+    def test_compose_and_ci_use_official_postgis_37(self) -> None:
+        for compose_file in (
+            "docker-compose.yml",
+            "docker/docker-compose.production.yml",
+            "docker/docker-compose.nginx.yml",
+        ):
+            compose = (ROOT / compose_file).read_text()
+            self.assertIn("image: postgis/postgis:18-3.7-alpine", compose)
+            self.assertNotIn("openspp-postgis:", compose)
+            self.assertNotIn("dockerfile: docker/postgis/Dockerfile", compose)
+
+        for workflow in ("ci.yml", "ci-full.yml"):
+            ci = (ROOT / ".github/workflows" / workflow).read_text()
+            self.assertIn("image: postgis/postgis:18-3.7-alpine", ci)
+            self.assertNotIn("image: postgis/postgis:18-3.6-alpine", ci)
+
     def test_dependency_scan_audits_the_built_application_environment(self) -> None:
         dependency_scan = job("dependency-scan")
 
@@ -52,7 +111,7 @@ class SecurityWorkflowTest(unittest.TestCase):
         self.assertEqual(trivy.count("exit-code: \"0\""), 2)
         self.assertEqual(trivy.count("ignore-unfixed: true"), 2)
         self.assertIn("--target runtime", trivy)
-        self.assertIn("production sidecars", WORKFLOW)
+        self.assertIn("Other external sidecars", WORKFLOW)
         self.assertNotIn("aquasecurity/trivy-action@master", trivy)
         self.assertEqual(
             len(
@@ -70,6 +129,9 @@ class SecurityWorkflowTest(unittest.TestCase):
 
 
 class TrivyIgnoreTest(unittest.TestCase):
+    def test_no_custom_postgis_image_exception_remains(self) -> None:
+        self.assertNotIn("docker/postgis/Dockerfile", TRIVY_IGNORE)
+
     def test_ignore_schema_uses_trivys_expiration_field(self) -> None:
         self.assertNotIn("expiry_date:", TRIVY_IGNORE)
 
