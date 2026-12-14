@@ -853,6 +853,13 @@ Before declaring a new CR type complete:
 Changelog
 =========
 
+19.0.3.1.19
+~~~~~~~~~~~
+
+- fix(change_request): remove the unused ``useService("rpc")`` call from
+  ``CRReviewPanel.setup()`` so the change request review panel does not
+  crash on mount in Odoo 19 (#450).
+
 19.0.3.1.18
 ~~~~~~~~~~~
 

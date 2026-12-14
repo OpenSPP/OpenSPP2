@@ -1,3 +1,7 @@
+### 19.0.2.0.4
+
+- fix: guard `ir.module.module.update_menu_icons()` in its own savepoint after flushing pending caller writes, catching and logging `psycopg2.Error` so a database error during menu icon decoration rolls back atomically and does not abort the module operation, while caller write failures still surface (#383).
+
 ### 19.0.2.0.3
 
 - fix(ui): the form view's **New** button respects Odoo's create guard again. The `web.FormView` extension that lets a module hide the button with `hideFormCreateButton` replaced the button's condition instead of extending it, dropping Odoo's `canCreate`. As a result every form opened with create disabled — `{'create': False}` in the action context, `create="0"` on the form arch, or a role without create access — still rendered a working **New** button that opened a blank editable record, or failed with an access error on save (visible on installs without `spp_programs`; with it, a workaround hid the rendered button after the fact). The condition is now `canCreate and !hideFormCreateButton`: the flag can only hide the button, never show it, and modules using it keep working unchanged. Forms shown in dialogs use a separate template and were never affected (#582).

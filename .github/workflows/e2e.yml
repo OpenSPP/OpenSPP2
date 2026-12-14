@@ -21,6 +21,7 @@ jobs:
         spec:
           - tests/01-spp-starter-spmis.spec.ts
           - tests/02-spp-starter-farmer-registry.spec.ts
+          - tests/03-spp-dci-compliance.spec.ts
 
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +43,7 @@ jobs:
         working-directory: e2e
         env:
           ODOO_URL: http://localhost:8069
+          E2E_DCI_COMPLIANCE_DISPOSABLE_DB: ${{ matrix.spec == 'tests/03-spp-dci-compliance.spec.ts' && 'true' || 'false' }}
         run: npx playwright test ${{ matrix.spec }}
 
       - name: Upload test report
@@ -59,6 +61,7 @@ jobs:
           case "${{ matrix.spec }}" in
             *spmis*) NAME="SP-MIS" ;;
             *farmer*) NAME="Farmer Registry" ;;
+            *dci*) NAME="DCI Compliance" ;;
             *) NAME="${{ matrix.spec }}" ;;
           esac
 
@@ -111,7 +114,7 @@ jobs:
           FIELDS=$(jq -n \
             --arg repo "${{ github.repository }}" \
             --arg ref "${{ github.ref_name }}" \
-            --arg specs "tests/01-spp-starter-spmis.spec.ts, tests/02-spp-starter-farmer-registry.spec.ts" \
+            --arg specs "tests/01-spp-starter-spmis.spec.ts, tests/02-spp-starter-farmer-registry.spec.ts, tests/03-spp-dci-compliance.spec.ts" \
             '[{"name": "Repository", "value": $repo, "inline": true}, {"name": "Ref", "value": $ref, "inline": true}, {"name": "Spec files", "value": $specs, "inline": false}]')
 
           for f in statuses/*.json; do

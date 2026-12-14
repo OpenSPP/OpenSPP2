@@ -495,6 +495,16 @@ additional modules</li>
 </div>
 </div>
 <div class="section" id="section-1">
+<h1>19.0.2.0.4</h1>
+<ul class="simple">
+<li>fix: guard <tt class="docutils literal">ir.module.module.update_menu_icons()</tt> in its own
+savepoint after flushing pending caller writes, catching and logging
+<tt class="docutils literal">psycopg2.Error</tt> so a database error during menu icon decoration
+rolls back atomically and does not abort the module operation, while
+caller write failures still surface (#383).</li>
+</ul>
+</div>
+<div class="section" id="section-2">
 <h1>19.0.2.0.3</h1>
 <ul class="simple">
 <li>fix(ui): the form view’s <strong>New</strong> button respects Odoo’s create guard
@@ -513,7 +523,7 @@ Forms shown in dialogs use a separate template and were never affected
 (#582).</li>
 </ul>
 </div>
-<div class="section" id="section-2">
+<div class="section" id="section-3">
 <h1>19.0.2.0.2</h1>
 <ul class="simple">
 <li>test: add a regression test guarding the PDF backend selected by
@@ -525,7 +535,7 @@ printing with a <tt class="docutils literal">DeprecationError</tt> (OP#1168). Th
 this test fails on any image that regresses.</li>
 </ul>
 </div>
-<div class="section" id="section-3">
+<div class="section" id="section-4">
 <h1>19.0.2.0.1</h1>
 <ul class="simple">
 <li>fix(security): add <tt class="docutils literal"><span class="pre">groups=&quot;base.group_system&quot;</span></tt> to the existing
@@ -541,7 +551,7 @@ re-writes the record without a <tt class="docutils literal">groups</tt> attribut
 <tt class="docutils literal">group_ids</tt> to empty.</li>
 </ul>
 </div>
-<div class="section" id="section-4">
+<div class="section" id="section-5">
 <h1>19.0.2.0.0</h1>
 <ul class="simple">
 <li>Initial migration to OpenSPP2</li>
