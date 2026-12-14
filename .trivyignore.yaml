@@ -9,4 +9,11 @@
 # production image.
 
 vulnerabilities: []
-misconfigurations: []
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - docker/postgis/Dockerfile
+    expired_at: 2027-03-14
+    statement: >-
+      The inherited PostgreSQL entrypoint starts as root to chown a mounted database
+      directory, then uses gosu to run PostgreSQL as the postgres user.

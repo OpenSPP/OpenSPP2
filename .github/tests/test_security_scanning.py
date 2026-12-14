@@ -91,6 +91,13 @@ class SecurityWorkflowTest(unittest.TestCase):
 
 
 class TrivyIgnoreTest(unittest.TestCase):
+    def test_postgis_root_exception_is_scoped_and_reviewable(self) -> None:
+        self.assertRegex(
+            TRIVY_IGNORE,
+            r"(?s)misconfigurations:\s*- id: DS-0002\s+paths:\s*"
+            r"- docker/postgis/Dockerfile\s+expired_at: 2027-03-14\s+statement:",
+        )
+
     def test_ignore_schema_uses_trivys_expiration_field(self) -> None:
         self.assertNotIn("expiry_date:", TRIVY_IGNORE)
 
