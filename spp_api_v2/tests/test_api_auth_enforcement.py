@@ -18,6 +18,15 @@ import os
 import re
 import unittest
 
+try:
+    from fastapi.routing import iter_route_contexts
+except ImportError:
+    # FastAPI before 0.137 flattened included routers into app.routes, so the
+    # flat sequence already contains every effective route.
+    def iter_route_contexts(routes):
+        return iter(routes)
+
+
 from odoo.tests import tagged
 
 from .common import ApiV2HttpTestCase
@@ -144,7 +153,7 @@ class TestApiAuthEnforcement(ApiV2HttpTestCase):
         public_count = 0
         failures = []
 
-        for route in app.routes:
+        for route in iter_route_contexts(app.routes):
             # Only test routes with methods (skip Mount, etc.)
             methods = getattr(route, "methods", None)
             if not methods:

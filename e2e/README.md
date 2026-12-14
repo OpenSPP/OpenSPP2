@@ -49,14 +49,16 @@ Instead of installing Node/Playwright locally, you can run the suite inside a co
 defined in the repo root's `docker-compose.yml`:
 
 ```bash
-docker compose --profile e2e up -d
+docker compose --profile e2e build e2e-volumes-init e2e-runner
+docker compose --profile e2e up -d --wait db openspp
 docker compose --profile e2e run --rm e2e-runner
 ```
 
-The first command brings up `db` + `openspp` and waits for `openspp` to report healthy.
-The second builds `e2e/Dockerfile` and runs `npx playwright test` inside it, pointed at
-the already-running `openspp` service over the shared Docker network
-(`ODOO_URL=http://openspp:8069`).
+The first command builds the E2E image from the current test source. Re-run it after
+editing E2E tests or configuration. The second command brings up `db` + `openspp` and
+waits for `openspp` to report healthy. The third runs `npx playwright test` inside the
+built image, pointed at the already-running `openspp` service over the shared Docker
+network (`ODOO_URL=http://openspp:8069`).
 
 Because `openspp`'s healthcheck already guarantees a fresh stack before `e2e-runner`
 starts — and because that container has no Docker CLI/socket to run `docker compose`

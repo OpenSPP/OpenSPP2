@@ -282,14 +282,14 @@ The one-shot takes the database from the container's generated `/etc/odoo/odoo.c
 
 If the queue worker is left running, or restarts during an upgrade, it pauses by itself.
 _This requires `job_worker` 19.0.1.3.0 or later (OpenSPP/odoo-job-worker#33). Images
-built with the default `ODOO_JOB_WORKER_REF=19.0` include it; a build pinned to an older
-commit does not, and neither does an `odoo_addons` volume seeded before it (see above)._
-The `job_worker` upgrade gate stops the worker from loading its registry or taking new
-jobs while any module is `to install`/`to upgrade`/`to remove`, or while its code and
-the database disagree on module versions. It resumes when the upgrade has finished. See
-the `job_worker` docs, "Upgrading modules while the worker runs", for the log lines and
-the `JOB_WORKER_UPGRADE_*` settings. A pause longer than an hour turns the queue
-worker's healthcheck unhealthy.
+built with the default pinned `ODOO_JOB_WORKER_REF` include it; a build pinned to an
+older commit does not, and neither does an `odoo_addons` volume seeded before it (see
+above)._ The `job_worker` upgrade gate stops the worker from loading its registry or
+taking new jobs while any module is `to install`/`to upgrade`/`to remove`, or while its
+code and the database disagree on module versions. It resumes when the upgrade has
+finished. See the `job_worker` docs, "Upgrading modules while the worker runs", for the
+log lines and the `JOB_WORKER_UPGRADE_*` settings. A pause longer than an hour turns the
+queue worker's healthcheck unhealthy.
 
 ### Antivirus Scanning (Optional)
 
@@ -395,11 +395,17 @@ docker build -f docker/Dockerfile -t openspp .
 docker build --build-arg INSTALL_DEV=1 -f docker/Dockerfile -t openspp:dev .
 ```
 
-### Pinning third-party addons
+### Build source revisions
 
-The OCA and third-party addon repositories are downloaded during the build. Each one has
-a `*_REF` build argument that accepts a branch or a commit sha and defaults to `19.0`. A
-tag name is not accepted - resolve it to the commit sha it points at and pin that:
+The default `PYTHON_BASE` is a Python 3.13 image pinned by digest. `ODOO_REF` pins both
+the OCB source and its requirements file to the same commit. Override `PYTHON_BASE` with
+an image reference that includes a digest, or `ODOO_REF` with an OCB commit SHA, when
+updating either source. `ODOO_VERSION` identifies the Odoo series at runtime.
+
+The OCA and third-party addon repositories are downloaded during the build. Their
+`*_REF` build arguments default to commit SHAs in `docker/Dockerfile`. Each argument
+also accepts a branch for a deliberate update. A tag name is not accepted. Resolve it to
+its commit SHA first:
 
 | Build arg                | Repository                |
 | ------------------------ | ------------------------- |
@@ -410,17 +416,10 @@ tag name is not accepted - resolve it to the commit sha it points at and pin tha
 | `OCA_REST_FRAMEWORK_REF` | `OCA/rest-framework`      |
 | `MUK_IT_REF`             | `muk-it/odoo-modules`     |
 
-```bash
-# Reproducible build: pin the addons to exact commits
-docker build \
-    --build-arg OCA_SERVER_UX_REF=8e5120600987969156c2a59c1ad86bec37318966 \
-    --build-arg OCA_SERVER_TOOLS_REF=028b450b06ebd70424534cbd89f37ed134f7200d \
-    -f docker/Dockerfile -t openspp .
-```
-
-Left unset, an argument follows the head of the `19.0` branch, so two builds of the same
-OpenSPP commit can end up with different addon code. Pin the refs for builds that have
-to be reproducible.
+Update a pinned ref only after checking the source revision and rebuilding the image.
+The source and base image pins make those inputs stable across builds. OS packages and
+Python dependency resolutions can still change until the build output is fixed to an
+image digest.
 
 ## Health Check
 
