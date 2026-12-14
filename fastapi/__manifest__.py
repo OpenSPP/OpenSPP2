@@ -28,7 +28,7 @@
             "fastapi>=0.110.0",
             "python-multipart",
             "ujson",
-            "a2wsgi>=1.10.6",
+            "a2wsgi>=1.10.11",
             "parse-accept-language",
         ]
     },
