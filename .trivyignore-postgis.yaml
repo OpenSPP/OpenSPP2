@@ -1,0 +1,30 @@
+# Temporary acceptance for the official postgis/postgis:18-3.7-alpine image only.
+# owner: OpenSPP maintainers (Jeremi).
+# Review on the next upstream image rebuild or if the database service begins
+# processing untrusted SQLite files or running BusyBox httpd. Expires 2026-12-21.
+# The PostGIS SARIF report remains unfiltered; this file applies only to the gate.
+
+vulnerabilities:
+  - id: CVE-2026-140044
+    expired_at: 2026-12-21
+    statement:
+      "BusyBox httpd exposure requires the Alpine OpenRC service; this image starts
+      PostgreSQL. Accept pending upstream BusyBox package rebuild."
+  - id: CVE-2026-119373
+    expired_at: 2026-12-21
+    statement:
+      "SQLite remains in the image through spatial dependencies. The database service
+      does not ingest untrusted SQLite files by default. Accept pending upstream SQLite
+      package rebuild."
+  - id: CVE-2026-119374
+    expired_at: 2026-12-21
+    statement:
+      "SQLite remains in the image through spatial dependencies. The database service
+      does not ingest untrusted SQLite files by default. Accept pending upstream SQLite
+      package rebuild."
+  - id: CVE-2026-119379
+    expired_at: 2026-12-21
+    statement:
+      "SQLite remains in the image through spatial dependencies. The database service
+      does not ingest untrusted SQLite files by default. Accept pending upstream SQLite
+      package rebuild."

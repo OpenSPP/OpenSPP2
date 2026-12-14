@@ -350,5 +350,6 @@ jobs:
           vuln-type: os
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          trivyignores: .trivyignore-postgis.yaml
           exit-code: "1"
           format: table
