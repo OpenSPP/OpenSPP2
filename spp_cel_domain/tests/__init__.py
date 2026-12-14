@@ -4,6 +4,7 @@ from . import common
 from . import test_cel_area_helpers
 from . import test_cel_caching
 from . import test_cel_exceptions
+from . import test_cel_external_metrics
 from . import test_cel_field_aggregations
 from . import test_cel_metric_conjunction
 from . import test_cel_functions

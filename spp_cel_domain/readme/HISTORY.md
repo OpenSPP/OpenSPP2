@@ -1,3 +1,8 @@
+### 19.0.2.1.2
+
+- Stop comparisons when a linked external provider lacks a usable answer for any selected subject.
+- Accept JSON booleans and numeric flags. Return serializable domains when previews request IDs.
+
 ### 19.0.2.1.1
 
 - fix(executor): include households with no matching memberships for `count >= 0` in SQL and when zero satisfies a Python count comparison without a base domain

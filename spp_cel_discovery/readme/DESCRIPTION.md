@@ -29,10 +29,13 @@ Existing expressions and provider records stay unchanged.
    Find saved inactive providers under **Providers** using the **Archived** filter.
 4. Arrange access, field mapping and a local data refresh separately. For example, map a
    verified status to an external variable with manual caching. CEL reads the local value.
-   Check freshness and coverage for the entire group before using the result. With the
-   base CEL module, a missing value can cause both true and false comparisons to return
-   no matches for the whole group. Keep unknown status separate from inactivity.
-   This module supplies no connector or refresh job.
+   After local approval, activate the provider and link the variable. Supply the provider
+   code and CEL accessor with each value. Refresh existing values from the approved
+   source if they lack a provider code. This module supplies no connector or refresh job.
+5. Check the result of each evaluation. For a linked external metric,
+   `incomplete_external_data` means the approved source lacks usable coverage for
+   the group. Stop the decision, refresh the data and retry. A valid evaluation
+   with zero matches is a separate outcome.
 
 ### UI Location
 

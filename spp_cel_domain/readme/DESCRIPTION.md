@@ -33,6 +33,20 @@ After installing:
 4. Configure caching strategy (none, session, TTL, manual) for each variable
 5. Set period granularity for variables requiring historical data support
 
+### Decisions using linked external variables
+
+Use an active provider in the current company. Refresh values separately from CEL.
+Supply the CEL accessor, provider code, subject, period and exact parameters used by
+the expression. Refresh untagged values from the approved source before using them.
+The provider code selects stored rows. It does not authenticate a sender.
+
+For direct comparisons, check `valid` before using the result of `compile_expression`.
+If any selected record lacks a usable local value, the result has `valid=False` and
+`error_code=incomplete_external_data`. Check the provider and refresh the data before
+retrying. Only a valid result with zero matches means nobody matched.
+Linked metrics inside member filters and aggregates return `unsupported_external_metric`
+because the parent selection does not establish coverage for its members.
+
 ### UI Location
 
 - **Menu**: Custom > CEL Domain

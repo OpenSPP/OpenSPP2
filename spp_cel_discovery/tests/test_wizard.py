@@ -237,10 +237,12 @@ class TestProviderDiscovery(TransactionCase):
         form.code = "local_status"
         provider = form.save()
         self.assertFalse(provider.variable_ids)
-        # A separate local mapping decision, outside the wizard.
+        self.assertFalse(provider.active)
+        # A separate local approval and mapping decision, outside the wizard.
+        provider.active = True
         self.env["spp.cel.variable"].create(
             {
-                "name": "local_registration",
+                "name": "registration_status",
                 "cel_accessor": "local_registration",
                 "source_type": "external",
                 "value_type": "boolean",
@@ -250,9 +252,9 @@ class TestProviderDiscovery(TransactionCase):
         )
         resolver = self.env["spp.cel.variable.resolver"]
         resolver.invalidate_variable_cache()
-        # Simulate two successful reads supplied by an approved local importer.
+        # Only the first two individuals have a value from the approved provider.
         people = self.env["res.partner"].create(
-            [{"name": label, "is_registrant": True, "is_group": False} for label in ("Active", "Inactive")]
+            [{"name": label, "is_registrant": True, "is_group": False} for label in ("Active", "Inactive", "Unknown")]
         )
         self.env["spp.data.value"].upsert_values(
             [
@@ -262,20 +264,36 @@ class TestProviderDiscovery(TransactionCase):
                     "subject_id": person.id,
                     "period_key": "current",
                     "source_type": "external",
+                    "provider": source,
                     "value_json": {"value": value},
                     "value_type": "boolean",
                     "ttl_seconds": 3600,
                 }
-                for person, value in ((people[0], 1), (people[1], 0))
+                for person, value, source in (
+                    (people[0], True, provider.code),
+                    (people[1], False, provider.code),
+                    (people[2], True, "other_source"),
+                )
             ]
         )
+        service = self.env["spp.cel.service"]
         for literal, expected in (("true", people[0]), ("false", people[1])):
-            expression = resolver.expand_expression(f"local_registration == {literal}", context_type="individual")
+            rule = f"local_registration == {literal}"
+            expression = resolver.expand_expression(rule, context_type="individual")
             self.assertIn("metric('local_registration', me)", expression["expression"])
-            match = self.env["spp.cel.service"].compile_expression(
-                expression["expression"],
+            incomplete = service.compile_expression(
+                rule,
                 profile="registry_individuals",
                 base_domain=[("id", "in", people.ids)],
+                materialize_sql=True,
+            )
+            self.assertFalse(incomplete["valid"])
+            self.assertEqual(incomplete["error_code"], "incomplete_external_data")
+            self.assertTrue(incomplete["error"])
+            match = service.compile_expression(
+                rule,
+                profile="registry_individuals",
+                base_domain=[("id", "in", people[:2].ids)],
                 materialize_sql=True,
             )
             self.assertTrue(match.get("valid"), match.get("error"))

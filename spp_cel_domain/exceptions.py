@@ -83,6 +83,14 @@ class CELExecutionError(CELError):
         self.partial_results = partial_results
 
 
+class CELExternalDataError(CELError):
+    """Evaluation cannot safely use the configured provider's local answers."""
+
+    def __init__(self, message, code="incomplete_external_data"):
+        super().__init__(message)
+        self.code = code
+
+
 class CELMetricsUnavailableError(CELError):
     """Raised when metrics are referenced but spp_indicators is not installed."""
 

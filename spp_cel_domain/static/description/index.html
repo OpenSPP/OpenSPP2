@@ -456,6 +456,22 @@ variable</li>
 support</li>
 </ol>
 </div>
+<div class="section" id="decisions-using-linked-external-variables">
+<h1>Decisions using linked external variables</h1>
+<p>Use an active provider in the current company. Refresh values separately
+from CEL. Supply the CEL accessor, provider code, subject, period and
+exact parameters used by the expression. Refresh untagged values from
+the approved source before using them. The provider code selects stored
+rows. It does not authenticate a sender.</p>
+<p>For direct comparisons, check <tt class="docutils literal">valid</tt> before using the result of
+<tt class="docutils literal">compile_expression</tt>. If any selected record lacks a usable local
+value, the result has <tt class="docutils literal">valid=False</tt> and
+<tt class="docutils literal">error_code=incomplete_external_data</tt>. Check the provider and refresh
+the data before retrying. Only a valid result with zero matches means
+nobody matched. Linked metrics inside member filters and aggregates
+return <tt class="docutils literal">unsupported_external_metric</tt> because the parent selection does
+not establish coverage for its members.</p>
+</div>
 <div class="section" id="ui-location">
 <h1>UI Location</h1>
 <ul class="simple">
@@ -522,6 +538,15 @@ contexts</li>
 </div>
 </div>
 <div class="section" id="section-1">
+<h1>19.0.2.1.2</h1>
+<ul class="simple">
+<li>Stop comparisons when a linked external provider lacks a usable answer
+for any selected subject.</li>
+<li>Accept JSON booleans and numeric flags. Return serializable domains
+when previews request IDs.</li>
+</ul>
+</div>
+<div class="section" id="section-2">
 <h1>19.0.2.1.1</h1>
 <ul class="simple">
 <li>fix(executor): include households with no matching memberships for
@@ -529,7 +554,7 @@ contexts</li>
 comparison without a base domain</li>
 </ul>
 </div>
-<div class="section" id="section-2">
+<div class="section" id="section-3">
 <h1>19.0.2.1.0</h1>
 <ul class="simple">
 <li>feat(sql): compile CEL ternary expressions to SQL CASE via
@@ -541,7 +566,7 @@ compilation</li>
 <li>test(translator): add coverage for the CEL translation cache helpers</li>
 </ul>
 </div>
-<div class="section" id="section-3">
+<div class="section" id="section-4">
 <h1>19.0.2.0.0</h1>
 <ul class="simple">
 <li>Initial migration to OpenSPP2</li>
