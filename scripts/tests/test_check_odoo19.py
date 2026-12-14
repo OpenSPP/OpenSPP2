@@ -60,6 +60,7 @@ class TestCheckOdoo19JavaScript(unittest.TestCase):
         self.assertEqual([v.line for v in violations], [5, 6, 7, 8])
         self.assertTrue(all(v.rule_id == "odoo19.removed_web_service" for v in violations))
         self.assertTrue(all(v.severity == lint_common.Severity.ERROR for v in violations))
+        self.assertTrue(all(v.doc_link is None for v in violations))
         self.assertIn("'rpc'", violations[0].message)
         self.assertIn("@web/core/network/rpc", violations[0].suggestion)
         self.assertIn("'user'", violations[1].message)
@@ -106,6 +107,35 @@ class TestCheckOdoo19JavaScript(unittest.TestCase):
         self.assertEqual(len(violations), 1)
         self.assertEqual(violations[0].line, 9)
         self.assertIn("'rpc'", violations[0].message)
+
+    def test_detects_removed_service_calls_after_quoted_urls_and_globs(self):
+        """Quoted URLs and globs do not hide later removed service calls or shift line numbers."""
+        source = (
+            'const a = "https://example.com/a"; this.rpc = useService("rpc");\n'
+            "const b = 'http://example.com/b'; this.user = useService('user');\n"
+            "const c = `https://example.com/c`; const u = env.services.user;\n"
+            'const d = "escaped \\" https://example.com/d"; const empty = ""; this.r = env.services.rpc;\n'
+            'const glob = "static/*";\n'
+            "export class AfterGlob {\n"
+            "    setup() {\n"
+            '        this.rpc = useService("rpc");\n'
+            "    }\n"
+            "}\n"
+            '/* real comment quoting useService("user") */\n'
+            "const glob2 = 'assets/*';\n"
+            "const broken = useService('user');\n"
+            "const closing = '*/index.js';\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            js_file = self._write_js(tmp_dir, "urls_and_globs.js", source)
+            violations = self.checker.check_js_file(str(js_file))
+
+        self.assertEqual([v.line for v in violations], [1, 2, 3, 4, 8, 13])
+        self.assertEqual(
+            [v.rule_id for v in violations],
+            ["odoo19.removed_web_service"] * 6,
+        )
+        self.assertTrue(all(v.doc_link is None for v in violations))
 
     def test_allows_valid_imports_and_supported_services(self):
         """Odoo 19 direct rpc/user imports, valid services, and lookalike names pass."""

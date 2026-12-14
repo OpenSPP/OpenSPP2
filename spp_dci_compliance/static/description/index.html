@@ -527,9 +527,9 @@ Only for development or testing purpose, do not use in production.</p>
 <ul class="simple">
 <li>fix(dci_compliance): replace the removed Odoo 19 <tt class="docutils literal"><span class="pre">useService(&quot;rpc&quot;)</span></tt>
 call in <tt class="docutils literal">DCISecurityWarning</tt> with <tt class="docutils literal">&#64;web/core/network/rpc</tt>, update
-<tt class="docutils literal">/dci/security/warnings</tt> to <tt class="docutils literal"><span class="pre">type=&quot;jsonrpc&quot;</span></tt>, and restrict DCI
-security warnings to system administrators (<tt class="docutils literal">base.group_system</tt>) on
-both the frontend and backend (#450).</li>
+<tt class="docutils literal">/dci/security/warnings</tt> to <tt class="docutils literal"><span class="pre">type=&quot;jsonrpc&quot;</span></tt>, and restrict the
+warning widget and its JSON-RPC controller to system administrators
+(<tt class="docutils literal">base.group_system</tt>) (#450).</li>
 </ul>
 <div class="section" id="bug-tracker">
 <h2>Bug Tracker</h2>

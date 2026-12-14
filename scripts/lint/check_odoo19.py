@@ -105,9 +105,22 @@ REMOVED_SERVICE_PATTERN = re.compile(
     r"""(?<![\w$])useService\(\s*["'`](rpc|user)["'`]\s*[,)]"""  # useService("rpc") / useService('user', ...)
     r"""|\benv\.services\.(rpc|user)\b"""  # this.env.services.rpc
 )
-# Comments are stripped before matching so a migration note quoting the old
-# call does not trip the check. Newlines are kept so line numbers stay right.
-JS_COMMENT_PATTERN = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+# Match string literals alongside comments in one pass so `//` or `/*` inside
+# a quoted URL or glob is left intact instead of starting a fake comment.
+# Comments are blanked with spaces while keeping newlines so line numbers stay right.
+JS_STRING_OR_COMMENT_PATTERN = re.compile(
+    r"""(?P<string>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)"""
+    r"""|(?P<comment>//[^\n]*|/\*.*?\*/)""",
+    re.DOTALL,
+)
+
+
+def _strip_js_comments(content: str) -> str:
+    """Replace JS comments with spaces while keeping string literals and newlines."""
+    return JS_STRING_OR_COMMENT_PATTERN.sub(
+        lambda m: m.group("string") if m.group("string") is not None else re.sub(r"[^\n]", " ", m.group("comment")),
+        content,
+    )
 
 
 class CommandTupleVisitor(ast.NodeVisitor):
@@ -374,7 +387,7 @@ class Odoo19Checker:
             ]
 
         # Match the whole file (a formatter may wrap the call over several lines).
-        content = JS_COMMENT_PATTERN.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), content)
+        content = _strip_js_comments(content)
 
         for match in REMOVED_SERVICE_PATTERN.finditer(content):
             service = match.group(1) or match.group(2)
@@ -389,7 +402,6 @@ class Odoo19Checker:
                     rule_id="odoo19.removed_web_service",
                     severity=Severity.ERROR,
                     suggestion=f"Use {REMOVED_WEB_SERVICES[service]}",
-                    doc_link="docs/principles/odoo19-compatibility.md#removed-web-services",
                 )
             )
 

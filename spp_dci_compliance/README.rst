@@ -152,9 +152,9 @@ Changelog
 
 - fix(dci_compliance): replace the removed Odoo 19 ``useService("rpc")``
   call in ``DCISecurityWarning`` with ``@web/core/network/rpc``, update
-  ``/dci/security/warnings`` to ``type="jsonrpc"``, and restrict DCI
-  security warnings to system administrators (``base.group_system``) on
-  both the frontend and backend (#450).
+  ``/dci/security/warnings`` to ``type="jsonrpc"``, and restrict the
+  warning widget and its JSON-RPC controller to system administrators
+  (``base.group_system``) (#450).
 
 Bug Tracker
 ===========
