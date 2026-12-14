@@ -1,3 +1,11 @@
+### 19.0.2.1.2
+
+- Guard ``ir.module.module.hide_menus()`` in its own savepoint after flushing
+  pending caller writes, catching and logging ``psycopg2.Error`` so a database
+  error during the menu-hiding pass rolls back atomically and does not abort a
+  module-update registry load or ``next()`` call, while caller write failures
+  still surface (#526).
+
 ### 19.0.2.1.1
 
 - ``_register_hook`` now re-hides menus only after a registry load that

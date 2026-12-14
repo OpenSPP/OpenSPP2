@@ -1,3 +1,7 @@
+### 19.0.3.1.19
+
+- fix(change_request): remove the unused `useService("rpc")` call from `CRReviewPanel.setup()` so the change request review panel does not crash on mount in Odoo 19 (#450).
+
 ### 19.0.3.1.18
 
 - fix(security): stop the CR Requestor role from granting change-request manager rights (#406). The role linked `group_cr_manager`, which implies `group_cr_validator` and through it `spp_approval.group_approval_approver`, so the least-privileged change-request persona could approve change requests and delete change requests, request types and detail records, and silently defeated authorisation checks written against the manager group. The role now grants `group_cr_user` while preserving its Tier-3 `spp_registry.group_registry_read` link. A 19.0.3.1.18 post-migration re-points the `noupdate` role and re-synchronises users already assigned it; grant the manager role explicitly to anyone who genuinely needs it.

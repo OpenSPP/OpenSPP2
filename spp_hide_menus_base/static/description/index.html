@@ -474,6 +474,16 @@ custom menus to auto-hide list</li>
 </div>
 </div>
 <div class="section" id="section-1">
+<h1>19.0.2.1.2</h1>
+<ul class="simple">
+<li>Guard <tt class="docutils literal">ir.module.module.hide_menus()</tt> in its own savepoint after
+flushing pending caller writes, catching and logging
+<tt class="docutils literal">psycopg2.Error</tt> so a database error during the menu-hiding pass
+rolls back atomically and does not abort a module-update registry load
+or <tt class="docutils literal">next()</tt> call, while caller write failures still surface (#526).</li>
+</ul>
+</div>
+<div class="section" id="section-2">
 <h1>19.0.2.1.1</h1>
 <ul class="simple">
 <li><tt class="docutils literal">_register_hook</tt> now re-hides menus only after a registry load that
@@ -489,7 +499,7 @@ menu’s groups) are no longer re-hidden by a plain restart. Upgrade the
 module (<tt class="docutils literal"><span class="pre">-u</span> spp_hide_menus_base</tt>) to re-apply hiding.</li>
 </ul>
 </div>
-<div class="section" id="section-2">
+<div class="section" id="section-3">
 <h1>19.0.2.1.0</h1>
 <ul class="simple">
 <li>Enforce <tt class="docutils literal">UNIQUE(menu_id)</tt> on <tt class="docutils literal">spp.hide.menu</tt>: a second
@@ -511,7 +521,7 @@ inserting the duplicate that used to brick the next registry load.
 Target the existing record or drop the seed.</li>
 </ul>
 </div>
-<div class="section" id="section-3">
+<div class="section" id="section-4">
 <h1>19.0.2.0.1</h1>
 <ul class="simple">
 <li>Keep hidden menus hidden after a module upgrade resets their
@@ -521,7 +531,7 @@ wizard, and CLI <tt class="docutils literal"><span class="pre">-u</span></tt>), 
 <tt class="docutils literal">next()</tt>.</li>
 </ul>
 </div>
-<div class="section" id="section-4">
+<div class="section" id="section-5">
 <h1>19.0.2.0.0</h1>
 <ul class="simple">
 <li>Initial migration to OpenSPP2</li>

@@ -282,6 +282,27 @@ repos:
         # Exclude: scripts, tests, data, demo, and third-party modules
         exclude: ^scripts/|/tests/|/data/|/demo/|^(fastapi|job_worker|base_user_role|extendable|extendable_fastapi|endpoint_route_handler)/
         pass_filenames: true
+      - id: openspp-check-odoo19-js
+        name: "OpenSPP: Odoo 19 compatibility (JavaScript)"
+        description: "Check for useService() calls on web services removed in Odoo 19"
+        entry: python scripts/lint/check_odoo19.py --js
+        language: python
+        additional_dependencies:
+          - PyYAML
+        types: [javascript]
+        # Exclude: scripts, e2e, vendored libs, tests, and third-party modules
+        exclude: ^scripts/|^e2e/|/static/lib/|/static/tests/|^(fastapi|job_worker|base_user_role|extendable|extendable_fastapi|endpoint_route_handler)/
+        pass_filenames: true
+      - id: openspp-test-check-odoo19-js
+        name: "OpenSPP: Odoo 19 JS lint checker tests"
+        description: "Run unit tests for Odoo 19 JavaScript lint checks"
+        entry: python -m unittest discover -s scripts/tests -p test_check_odoo19.py
+        language: python
+        additional_dependencies:
+          - PyYAML
+        pass_filenames: false
+        always_run: false
+        files: ^(scripts/lint/check_odoo19\.py|scripts/lint/common\.py|\.pre-commit-config\.yaml|scripts/tests/test_check_odoo19\.py)$
       # API authentication enforcement
       - id: openspp-check-api-auth
         name: "OpenSPP: API endpoint authentication"

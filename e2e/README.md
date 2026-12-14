@@ -23,25 +23,36 @@ cd e2e
 npx playwright test --headed
 ```
 
-Tests run sequentially (1 worker). Each test file resets the database before running.
+Playwright runs one worker. By default the two starter specs each rebuild the Docker
+stack and remove its volumes. Use a disposable project. The Compose runner described
+below reuses the running database.
 
 ## Test files
 
-| File                                     | Module                        | Description                                                     |
-| ---------------------------------------- | ----------------------------- | --------------------------------------------------------------- |
-| `01-spp-starter-spmis.spec.ts`           | `spp_starter_sp_mis`          | Installs OpenSPP Starter SP-MIS and verifies nav menus          |
-| `02-spp-starter-farmer-registry.spec.ts` | `spp_starter_farmer_registry` | Installs OpenSPP Starter Farmer Registry and verifies nav menus |
+| File                                     | What it verifies                                           |
+| ---------------------------------------- | ---------------------------------------------------------- |
+| `01-spp-starter-spmis.spec.ts`           | SP-MIS installation and navigation                         |
+| `02-spp-starter-farmer-registry.spec.ts` | Farmer Registry installation and navigation                |
+| `03-spp-dci-compliance.spec.ts`          | DCI warning badge and settings after installation (opt-in) |
 
-## How each test works
+## DCI Compliance on a disposable database
 
-1. `beforeAll` — tears down and rebuilds a fresh Docker stack via
-   `docker compose --profile ui down -v && docker compose --profile ui up -d`
-2. Waits for Odoo to be healthy at `http://localhost:8069/web/health`
-3. Logs in as `admin` / `admin`
-4. Goes to Apps, removes the preset filter, searches by module technical name
-5. Clicks Activate and waits for installation to complete
-6. Waits 1 minute for nav menus to settle
-7. Verifies nav menus are present and takes a screenshot
+The DCI spec skips before setup unless explicitly enabled. Installing the test add-on
+persists development settings and grants registry viewer access to the public user. Use
+a separate, disposable Odoo instance for this test and discard it afterwards.
+
+From `e2e/`, point `ODOO_URL` at that instance and disable the local stack reset.
+
+```bash
+E2E_DCI_COMPLIANCE_DISPOSABLE_DB=true \
+E2E_SKIP_STACK_RESET=true \
+ODOO_URL=http://127.0.0.1:18069 \
+npx playwright test tests/03-spp-dci-compliance.spec.ts
+```
+
+Only the dedicated GitHub Actions matrix job enables this spec with a stack reset. It
+uses the runner's own Odoo instance on `http://localhost:8069`. The test waits for the
+DCI badge to appear before checking that a settings change updates the count.
 
 ## Running tests in a container (`e2e-runner`)
 
@@ -60,11 +71,11 @@ waits for `openspp` to report healthy. The third runs `npx playwright test` insi
 built image, pointed at the already-running `openspp` service over the shared Docker
 network (`ODOO_URL=http://openspp:8069`).
 
-Because `openspp`'s healthcheck already guarantees a fresh stack before `e2e-runner`
-starts — and because that container has no Docker CLI/socket to run `docker compose`
-with — `resetStack()` skips its own teardown/rebuild whenever
-`E2E_SKIP_STACK_RESET=true` is set (already configured on the `e2e-runner` service). It
-only waits for health there.
+`e2e-runner` has no Docker CLI/socket to run `docker compose`, so
+`E2E_SKIP_STACK_RESET=true` is set on that service and `resetStack()` only waits for
+`openspp` to respond at `/web/health`. A healthy server may already contain data. The
+two starter specs can modify that database. The DCI spec stays disabled in the default
+Compose configuration.
 
 ## Why `docker compose down -v && up` instead of `spp resetdb`
 

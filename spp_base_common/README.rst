@@ -120,6 +120,15 @@ Dependencies
 Changelog
 =========
 
+19.0.2.0.4
+~~~~~~~~~~
+
+- fix: guard ``ir.module.module.update_menu_icons()`` in its own
+  savepoint after flushing pending caller writes, catching and logging
+  ``psycopg2.Error`` so a database error during menu icon decoration
+  rolls back atomically and does not abort the module operation, while
+  caller write failures still surface (#383).
+
 19.0.2.0.3
 ~~~~~~~~~~
 
