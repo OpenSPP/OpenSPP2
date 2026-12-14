@@ -91,12 +91,13 @@ ORDER BY extname;
 ```
 
 The 3.6 image installs `postgis_tiger_geocoder` by default. The 3.7 image does not
-provide it or `address_standardizer`. Check whether either extension or its data is
-used. For an unused extension, take and verify a backup before removing it with
-`DROP EXTENSION <name> RESTRICT` on the 3.6 image. Do not use `CASCADE`. If an extension
-is dropped, its own objects and stored data are removed even with `RESTRICT`. If an
-installation uses either extension, keep its existing image until the extension and its
-data have a separate migration plan.
+provide it or `address_standardizer`. OpenSPP modules do not use these extensions, but
+an installation may have loaded geocoder data or added a customization. Check for those
+uses before removing either extension. For an unused extension, take and verify a backup
+before removing it with `DROP EXTENSION <name> RESTRICT` on the 3.6 image. Do not use
+`CASCADE`. If an extension is dropped, its own objects and stored data are removed even
+with `RESTRICT`. If an installation uses either extension, keep its existing image until
+the extension and its data have a separate migration plan.
 
 Stop application and backup services, pull the 3.7 image, and start only the database.
 Run the upstream `update-postgis.sh` inside the database container. It updates
