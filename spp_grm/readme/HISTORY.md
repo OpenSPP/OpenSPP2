@@ -1,3 +1,12 @@
+### 19.0.2.0.3
+
+- fix(portal): normalize the `category_id` form parameter in `/my/ticket/submit` to a valid
+  integer before creating the ticket. HTTP form parameters arrive as strings, and Odoo 19's
+  `Many2one.convert_to_cache` ignores string values and stores `None`, leaving portal-submitted
+  tickets with an empty category. Blank or omitted categories remain optional (empty), while
+  malformed, out-of-range, nonexistent, or archived category IDs are logged and ignored instead
+  of failing or bypassing visibility checks under `sudo()`.
+
 ### 19.0.2.0.2
 
 - fix(security): portal users can now only access their OWN grievance tickets. The

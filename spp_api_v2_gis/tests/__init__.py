@@ -12,4 +12,5 @@ from . import test_spatial_query_fallback
 from . import test_spatial_query_service
 from . import test_statistics_endpoint
 from . import test_batch_query
+from . import test_gis_published_variables
 from . import test_proximity_query

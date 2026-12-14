@@ -552,6 +552,34 @@ Ratnapura</p>
 access rules defined. All data records use <tt class="docutils literal"><span class="pre">noupdate=&quot;1&quot;</span></tt> to prevent
 overwriting during module upgrades, except company configuration which
 uses <tt class="docutils literal"><span class="pre">noupdate=&quot;0&quot;</span></tt> to allow updates.</p>
+<p>Before upgrading a non-demo database, staff using the built-in
+<tt class="docutils literal">spp_drims_sl</tt> accounts must move to individually assigned real
+accounts. Reassign active work and approvals, verify a separate active
+administrator account, and verify a real active national approver is
+configured on <tt class="docutils literal">DRIMS: Large Value <span class="pre">(3-Tier)</span></tt> /
+<tt class="docutils literal">National Approval (DMC)</tt> under <strong>Approvals &gt; Configuration &gt; Approval
+Definitions</strong>. Archiving identifies these built-in user records by XML
+ID (<tt class="docutils literal">spp_drims_sl.user_*</tt>), so they are still archived even if renamed
+or given a new login or password. Do not reactivate built-in demo
+accounts in production.</p>
+<p>On databases installed without demo data, <tt class="docutils literal">post_init_hook</tt> (and the
+<tt class="docutils literal">19.0.2.0.1</tt> post-migration on <tt class="docutils literal"><span class="pre">-u</span> spp_drims_sl</tt> upgrades from
+pre-fix versions) archives all 14 default-credential demo users,
+including <tt class="docutils literal">admin.dmc&#64;drims.gov.lk</tt>, while leaving unrelated users
+untouched. On demo/evaluation databases (<tt class="docutils literal">module.demo</tt> enabled) they
+stay active. The <tt class="docutils literal">tier_large_national</tt> (<tt class="docutils literal">National Approval (DMC)</tt>)
+seed in <tt class="docutils literal">data/approval_config.xml</tt> is marked <tt class="docutils literal"><span class="pre">noupdate=&quot;1&quot;</span></tt> (and
+existing <tt class="docutils literal">ir_model_data</tt> rows are updated in the <tt class="docutils literal">19.0.2.0.1</tt>
+migration) so operator-configured national approvers and SLA settings
+survive upgrades and subsequent <tt class="docutils literal"><span class="pre">-u</span> spp_drims_sl</tt> runs do not fail on
+the archived demo user. On production databases, archiving
+<tt class="docutils literal">approver.national&#64;drims.gov.lk</tt> leaves
+<tt class="docutils literal">DRIMS: Large Value <span class="pre">(3-Tier)</span></tt> / <tt class="docutils literal">National Approval (DMC)</tt> with zero
+active approvers (and logs a warning) until an administrator appoints a
+real active national approver under <strong>Approvals &gt; Configuration &gt;
+Approval Definitions</strong>. To log in with the demo accounts on a
+non-production instance installed without demo data, reactivate them
+deliberately under <strong>Settings &gt; Users</strong>.</p>
 </div>
 <div class="section" id="dependencies">
 <h1>Dependencies</h1>
@@ -572,6 +600,40 @@ Only for development or testing purpose, do not use in production.</p>
 </div>
 </div>
 <div class="section" id="section-1">
+<h1>19.0.2.0.1</h1>
+<ul class="simple">
+<li>fix(security): archive the 14 default-credential DRIMS-SL demo users
+(including <tt class="docutils literal">admin.dmc&#64;drims.gov.lk</tt>, which holds
+<tt class="docutils literal">base.group_system</tt>) on a production install via a self-contained
+<tt class="docutils literal">post_init_hook</tt>, keeping them active only when demo data is
+enabled. Also mark the seeded <tt class="docutils literal">tier_large_national</tt>
+(<tt class="docutils literal">National Approval (DMC)</tt>) record in <tt class="docutils literal">data/approval_config.xml</tt>
+as <tt class="docutils literal"><span class="pre">noupdate=&quot;1&quot;</span></tt> and flip existing <tt class="docutils literal">ir_model_data</tt> rows to
+<tt class="docutils literal">noupdate = TRUE</tt> during the <tt class="docutils literal">19.0.2.0.1</tt> migration
+(<tt class="docutils literal"><span class="pre">pre-migration.py</span></tt> and <tt class="docutils literal"><span class="pre">post-migration.py</span></tt>) so subsequent
+<tt class="docutils literal"><span class="pre">-u</span> spp_drims_sl</tt> upgrades succeed on non-demo databases and
+preserve operator-configured national approvers, custom SLA hours, and
+removed demo assignments. Upgrade note: the <tt class="docutils literal">19.0.2.0.1</tt> migration
+archives those 14 demo accounts on <tt class="docutils literal"><span class="pre">-u</span> spp_drims_sl</tt> from earlier
+versions (since <tt class="docutils literal">post_init_hook</tt> does not run on upgrade), is
+idempotent on repeated runs, leaves unrelated users untouched, and is
+a no-op for demo users when demo data is enabled. After archiving on a
+non-demo database, <tt class="docutils literal">DRIMS: Large Value <span class="pre">(3-Tier)</span></tt> /
+<tt class="docutils literal">National Approval (DMC)</tt> (<tt class="docutils literal">spp_drims_sl.tier_large_national</tt>) has
+zero active approvers unless an administrator has already replaced the
+demo user: no fallback user or group is granted, no tier is skipped,
+and no demo account is reactivated. A warning is logged when zero
+active national approvers remain; administrators on production
+databases must open <strong>Approvals &gt; Configuration &gt; Approval
+Definitions</strong>, select <strong>DRIMS: Large Value (3-Tier)</strong>, and appoint a
+real active user (or update the tier approval type) on <strong>National
+Approval (DMC)</strong> before approving large-value requests. To use the
+demo accounts interactively on a non-production instance installed
+without demo data, reactivate them explicitly under <strong>Settings &gt;
+Users</strong>.</li>
+</ul>
+</div>
+<div class="section" id="section-2">
 <h1>19.0.2.0.0</h1>
 <ul class="simple">
 <li>Initial migration to OpenSPP2</li>

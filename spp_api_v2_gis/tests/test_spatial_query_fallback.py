@@ -67,6 +67,18 @@ class TestCoordinateQueryFallback(TransactionCase):
                 "area_id": cls.area.id,
             }
         )
+        # Meet the default k-anonymity threshold so the fallback test observes
+        # query_method="area_fallback" rather than canonical "suppressed".
+        k_threshold = cls.env["spp.metric.privacy"].DEFAULT_K_THRESHOLD
+        for idx in range(max(0, k_threshold - 1)):
+            cls.env["res.partner"].create(
+                {
+                    "name": f"Fallback Test Registrant {idx}",
+                    "is_registrant": True,
+                    "is_group": False,
+                    "area_id": cls.area.id,
+                }
+            )
 
     def test_area_fallback_runs_after_failed_coordinate_query(self):
         """A SQL error in the coordinate query degrades to the area query."""
@@ -136,6 +148,18 @@ class TestProximityQueryFallback(TransactionCase):
                 "area_id": cls.area.id,
             }
         )
+        # Meet the default k-anonymity threshold so the fallback test observes
+        # query_method="area_fallback" rather than canonical "suppressed".
+        k_threshold = cls.env["spp.metric.privacy"].DEFAULT_K_THRESHOLD
+        for idx in range(max(0, k_threshold - 1)):
+            cls.env["res.partner"].create(
+                {
+                    "name": f"Proximity Fallback Test Registrant {idx}",
+                    "is_registrant": True,
+                    "is_group": False,
+                    "area_id": cls.area.id,
+                }
+            )
 
     def test_area_fallback_runs_after_failed_proximity_query(self):
         """A SQL error in the proximity query degrades to the area query."""

@@ -6,7 +6,7 @@
         <field name="privilege_id" ref="privilege_graduation_user" />
         <field
             name="comment"
-        >Can view graduation pathways and criteria. Can create and manage own graduation assessments.</field>
+        >Can view graduation pathways and criteria. Can create, edit in draft, and submit own graduation assessments.</field>
         <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]" />
     </record>
 
@@ -16,14 +16,23 @@
         <field name="privilege_id" ref="privilege_graduation_manager" />
         <field
             name="comment"
-        >Full access to graduation management including pathways, criteria, and all assessments. Can manage graduation configurations.</field>
+        >Full access to graduation management including pathways, criteria, and all assessments. Can approve assessments assessed by another user, reject submitted assessments, and reset submitted or rejected assessments to draft.</field>
         <field
             name="implied_ids"
             eval="[Command.link(ref('group_spp_graduation_user'))]"
         />
     </record>
 
-    <!-- Link manager to admin (IMPORTANT!) -->
+    <!-- Single-officer opt-out group (assigned to nobody by default; manager role still required) -->
+    <record id="group_spp_graduation_self_approve" model="res.groups">
+        <field name="name">Graduation Self-Approval</field>
+        <field name="privilege_id" ref="privilege_graduation_self_approve" />
+        <field
+            name="comment"
+        >Opt-in override for single-officer deployments allowing a Graduation Manager to approve assessments where they are also the assessor. Assigned to nobody by default and does not grant Graduation Manager permissions on its own.</field>
+    </record>
+
+    <!-- Link manager to admin (IMPORTANT: do NOT link self-approval opt-out) -->
     <record id="spp_security.group_spp_admin" model="res.groups">
         <field
             name="implied_ids"

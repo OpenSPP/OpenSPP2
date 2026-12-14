@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import logging
 from collections.abc import Iterable, Iterator
 from typing import Any
@@ -1077,6 +1078,27 @@ class CelExecutor(models.AbstractModel):
         # Fallback: cannot split
         return [], child_plan
 
+    _LEGACY_METRIC_SERVICE_METHODS = ("evaluate", "enqueue_refresh_from_domain")
+
+    def _legacy_metric_service(self):
+        """The legacy metric evaluation service, or ``None`` when no module provides it.
+
+        Two unrelated things share the ``spp.indicator`` model name: the
+        evaluation service of the retired ``spp_indicators`` module, which this
+        executor calls, and OpenSPP2's ``spp_indicator`` publishable-indicator
+        configuration model, which must be treated as "no service". The probe
+        therefore checks for the service's methods on the model class rather
+        than for the name in the registry. Class-level lookup keeps it free of
+        field access checks: a field that happened to carry one of these names
+        resolves to a non-callable descriptor.
+        """
+        service = self.env.get("spp.indicator")
+        if service is None:
+            return None
+        if not all(callable(getattr(type(service), name, None)) for name in self._LEGACY_METRIC_SERVICE_METHODS):
+            return None
+        return service
+
     def _exec_metric(
         self,
         model: str,
@@ -1176,19 +1198,22 @@ class CelExecutor(models.AbstractModel):
         # Compute candidate size cheaply via search_count
         base_count = self.env[subject_model].search_count(base_dom)
 
-        # Check for evaluation service (legacy spp.indicator for now)
         # TODO: Fully migrate to spp.data.cache.manager (Phase 4 of ADR-017 complete)
-        if "spp.indicator" not in self.env:
+        svc = self._legacy_metric_service()
+        if svc is None:
             # No evaluation service available - can only use SQL fast path
             # If we reach here, cache is not fresh and we can't compute
             self._logger.warning(
                 "[CEL Metrics] No evaluation service available for metric=%s. "
-                "SQL fast path requires fresh cache. Consider installing spp_indicators module.",
+                "SQL fast path requires fresh cache; subjects without a fresh cached value are left out.",
                 p.metric,
             )
+            if metrics_info is not None:
+                mi = dict(status)
+                mi.update({"metric": p.metric, "period_key": period_key, "path": "no_service"})
+                metrics_info.append(mi)
             return []
 
-        svc = self.env["spp.indicator"]
         default_mode = "refresh" if (base_count < async_threshold) else "fallback"
         if default_mode == "fallback" and status.get("status") != "fresh" and not preview_cache_only_mode:
             # large + not fresh → enqueue refresh and report queued
@@ -1223,7 +1248,9 @@ class CelExecutor(models.AbstractModel):
             if not batch_ids:
                 continue
             total_requested += len(batch_ids)
-            batch_values, batch_stats = svc.evaluate(p.metric, subject_model, batch_ids, period_key, mode=eval_mode)
+            batch_values, batch_stats = self._svc_evaluate_batch(  # pragma: no cover
+                svc, p, subject_model, batch_ids, period_key, eval_mode
+            )
             aggregated_values.update(batch_values)
             if batch_stats:
                 stats_total["cache_hits"] += int(batch_stats.get("cache_hits") or 0)
@@ -1468,6 +1495,39 @@ class CelExecutor(models.AbstractModel):
         )
         return SQL("(%s)", SQL(sql, *args))
 
+    @staticmethod
+    def _evaluate_accepts_params(svc) -> bool:
+        """Whether ``svc.evaluate`` accepts a ``params`` keyword argument.
+
+        The evaluation service (``spp.indicator``) is provided by a legacy/external
+        module whose signature we do not control and which may predate the
+        ``params`` kwarg. Returns True when ``evaluate`` declares an explicit
+        ``params`` parameter or a ``**kwargs`` catch-all; False otherwise (so the
+        caller degrades to an unparameterized call instead of raising ``TypeError``).
+        """
+        try:
+            sig = inspect.signature(svc.evaluate)
+        except (TypeError, ValueError):
+            return False
+        return any(prm.name == "params" or prm.kind is inspect.Parameter.VAR_KEYWORD for prm in sig.parameters.values())
+
+    def _svc_evaluate_batch(self, svc, p, subject_model, batch_ids, period_key, eval_mode):  # pragma: no cover
+        """Call the legacy/external evaluation service for one batch.
+
+        Threads the metric's params through so parameterized refreshes are computed
+        with the right params — but only when ``evaluate`` accepts a ``params`` kwarg
+        (see ``_evaluate_accepts_params``), degrading gracefully on older services.
+
+        Not covered by tests: ``spp.indicator`` is not in this repo's dependency
+        closure, so this path is unreachable here; the params-compat decision is
+        unit-tested via ``_evaluate_accepts_params``.
+        """
+        eval_kwargs = {"mode": eval_mode}
+        metric_params = getattr(p, "params", None)
+        if metric_params and self._evaluate_accepts_params(svc):
+            eval_kwargs["params"] = metric_params
+        return svc.evaluate(p.metric, subject_model, batch_ids, period_key, **eval_kwargs)
+
     def _provider_clause(self, provider: str, params_hash: str, allow_any_provider: bool) -> tuple[str, list[Any]]:
         provider = provider or ""
         params_hash = params_hash or ""
@@ -1475,10 +1535,12 @@ class CelExecutor(models.AbstractModel):
             (provider, params_hash),
         ]
         if provider:
+            # Relax the provider (a routing/registry detail) but keep the requested
+            # params_hash. Params are a semantic filter, not a provider detail: a
+            # non-empty params_hash must never fall back to params_hash "" rows, or a
+            # parameterized metric would match unparameterized/legacy cache rows. When
+            # params_hash == "" this combo already covers the unparameterized rows.
             combos.append(("", params_hash))
-        if params_hash:
-            combos.append((provider, ""))
-        combos.append(("", ""))
         # Deduplicate while preserving order
         seen = set()
         uniq_combos: list[tuple[str, str]] = []
@@ -1595,16 +1657,19 @@ class CelExecutor(models.AbstractModel):
         if not all_child_ids:
             return []
 
-        # Check for evaluation service (legacy spp.indicator for now)
         # TODO: Fully migrate to spp.data.cache.manager (Phase 4 of ADR-017 complete)
-        if "spp.indicator" not in self.env:
+        svc = self._legacy_metric_service()
+        if svc is None:
             self._logger.warning(
                 "[CEL Metrics] No evaluation service available for aggregate metric=%s",
                 p.metric,
             )
+            if metrics_info is not None:
+                metrics_info.append(
+                    {"metric": p.metric, "period_key": str(p.period_key or "default"), "path": "no_service"}
+                )
             return []
 
-        svc = self.env["spp.indicator"]
         values, stats = svc.evaluate(
             p.metric,
             p.child_model,

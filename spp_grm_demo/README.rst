@@ -10,9 +10,9 @@ OpenSPP GRM Demo Data
    !! source digest: sha256:force_regen
    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-.. |badge1| image:: https://img.shields.io/badge/maturity-Production%2FStable-green.png
+.. |badge1| image:: https://img.shields.io/badge/maturity-Alpha-red.png
     :target: https://odoo-community.org/page/development-status
-    :alt: Production/Stable
+    :alt: Alpha
 .. |badge2| image:: https://img.shields.io/badge/license-LGPL--3-blue.png
     :target: http://www.gnu.org/licenses/lgpl-3.0-standalone.html
     :alt: License: LGPL-3
@@ -86,6 +86,23 @@ Group                            Access
 ``spp_security.group_spp_admin`` Full CRUD
 ================================ =========
 
+Before upgrading a non-demo database, staff using the built-in
+``spp_grm_demo`` accounts must move to individually assigned real
+accounts. Reassign active work and approvals, and verify a separate
+active administrator account. Archiving identifies these built-in user
+records by XML ID (``spp_grm_demo.demo_user_grm_manager``,
+``spp_grm_demo.demo_user_grm_officer``), so they are still archived even
+if renamed or given a new login or password. Do not reactivate built-in
+demo accounts in production.
+
+On databases installed without demo data, ``post_init_hook`` (and the
+``19.0.2.0.1`` post-migration on ``-u spp_grm_demo`` upgrades from
+earlier versions) archives ``demo_grm_manager`` and ``demo_grm_officer``
+while leaving unrelated users untouched. On demo/evaluation databases
+(``module.demo`` enabled) they stay active. To log in with these demo
+accounts on a non-production instance installed without demo data,
+reactivate them deliberately under **Settings > Users**.
+
 Data Generated
 ~~~~~~~~~~~~~~
 
@@ -115,6 +132,10 @@ Dependencies
 ``spp_demo``, ``spp_grm``, ``spp_grm_registry``, ``spp_grm_programs``,
 ``spp_security``, ``faker`` (Python)
 
+.. IMPORTANT::
+   This is an alpha version, the data model and design can change at any time without warning.
+   Only for development or testing purpose, do not use in production.
+
 **Table of contents**
 
 .. contents::
@@ -122,6 +143,23 @@ Dependencies
 
 Changelog
 =========
+
+19.0.2.0.1
+~~~~~~~~~~
+
+- fix(security): archive the default-credential GRM demo users
+  (``demo_grm_manager``, ``demo_grm_officer``) on a production install
+  via a self-contained ``post_init_hook``, keeping them active only when
+  demo data is enabled, and drop ``Production/Stable``
+  (``development_status`` changed to ``Alpha``) because this is a
+  demo-only bundle. Upgrade note: the ``19.0.2.0.1`` post-migration
+  archives those same accounts on ``-u spp_grm_demo`` from earlier
+  versions (since ``post_init_hook`` does not run on upgrade), is
+  idempotent on repeated runs, leaves unrelated users and ``spp_demo``
+  accounts untouched, and is a no-op when demo data is enabled. To log
+  in interactively with these demo accounts on a non-production instance
+  installed without demo data, reactivate them explicitly under Settings
+  > Users.
 
 19.0.2.0.0
 ~~~~~~~~~~

@@ -422,9 +422,50 @@ class SPPMISDemoGenerator(models.TransientModel):
             return False
         return self.env["spp.demo.data.generator"].lookup_gender_id(gender_str)
 
+    CR_DEMO_VALIDATOR_XMLIDS = (
+        "spp_mis_demo_v2.demo_user_cr_local_validator",
+        "spp_mis_demo_v2.demo_user_cr_hq_validator",
+    )
+
+    def _require_cr_demo_validators(self):
+        """Return active (local, hq) MIS CR demo validator users or raise UserError.
+
+        Tiered demo change-request approvals require both explicitly configured
+        validator accounts to exist and be active. Never fall back to admin and
+        never activate archived accounts implicitly.
+        """
+        validators = []
+        unavailable = []
+        for xmlid in self.CR_DEMO_VALIDATOR_XMLIDS:
+            user = self.env.ref(xmlid, raise_if_not_found=False)
+            if not user:
+                unavailable.append(_("%(xmlid)s (missing)", xmlid=xmlid))
+            elif not user.active:
+                unavailable.append(_("%(login)s (%(xmlid)s, inactive)", login=user.login, xmlid=xmlid))
+            else:
+                validators.append(user)
+
+        if unavailable:
+            raise UserError(
+                _(
+                    "Cannot generate MIS demo change requests because required demo "
+                    "validator account(s) are missing or inactive: %(validators)s.\n\n"
+                    "On a non-production instance only, activate both "
+                    "demo_cr_local_validator and demo_cr_hq_validator under "
+                    "Settings > Users (or install with demo data enabled), or "
+                    "disable 'Create Change Requests' (create_change_requests=False) "
+                    "to generate MIS demo data without change requests.",
+                    validators=", ".join(unavailable),
+                )
+            )
+        return tuple(validators)
+
     def action_generate(self):
         """Main entry point for demo data generation."""
         self.ensure_one()
+
+        if self.create_change_requests:
+            self._require_cr_demo_validators()
 
         # Disable notifications during demo data generation
         # This prevents sending emails, SMS, tracking messages, etc.
@@ -2648,8 +2689,8 @@ class SPPMISDemoGenerator(models.TransientModel):
             "supervisor": "spp_demo.demo_supervisor",
             "manager": "spp_demo.demo_manager",
             "admin": "spp_demo.demo_admin",
-            "cr_validator": "spp_mis_demo_v2.demo_user_cr_local_validator",
-            "cr_validator_hq": "spp_mis_demo_v2.demo_user_cr_hq_validator",
+            "cr_validator": self.CR_DEMO_VALIDATOR_XMLIDS[0],
+            "cr_validator_hq": self.CR_DEMO_VALIDATOR_XMLIDS[1],
         }
         xmlid = user_map.get(role)
         if not xmlid:
@@ -2845,6 +2886,8 @@ class SPPMISDemoGenerator(models.TransientModel):
         if "spp.change.request" not in self.env:
             _logger.warning("Change request model not available")
             return created_crs
+
+        self._require_cr_demo_validators()
 
         # Get demo_officer to create CRs (demonstrates access control)
         # CRs created by officer will be visible to officer (own), supervisor, manager
@@ -3087,9 +3130,10 @@ class SPPMISDemoGenerator(models.TransientModel):
         The approval system checks actual user group membership (not just ACL),
         so we must use with_user() to switch to a user with the right role:
         - Submit: demo_officer (requestor)
-        - Approve/Reject/Revision: demo_cr_validator (has CR validator group)
+        - Approve/Reject/Revision: demo_cr_local_validator and demo_cr_hq_validator
 
-        Falls back to admin if demo validator user is not available.
+        Requires both explicitly configured MIS CR demo validators to exist and
+        be active; raises UserError otherwise without falling back to admin.
 
         Args:
             cr: Change request record
@@ -3098,14 +3142,9 @@ class SPPMISDemoGenerator(models.TransientModel):
             rejection_reason: Reason for rejection (for rejected state)
             revision_notes: Notes for revision request (for revision state)
         """
-        # Get validator users for approval actions (approve, reject, revision)
-        # Multi-tier approvals need both local and HQ validators
-        local_validator = self._get_demo_user("cr_validator")
-        hq_validator = self._get_demo_user("cr_validator_hq")
-        # Fall back to admin if no validator users
-        fallback = self.env.ref("base.user_admin", raise_if_not_found=False)
-        local_validator = local_validator or fallback
-        hq_validator = hq_validator or fallback
+        # Multi-tier approvals require both configured active local and HQ validators;
+        # never fall back to admin or activate archived accounts implicitly.
+        local_validator, hq_validator = self._require_cr_demo_validators()
 
         try:
             if target_state == "pending":
@@ -4028,76 +4067,127 @@ class SPPMISDemoGenerator(models.TransientModel):
         },
     }
 
+    def _get_country_assignment_areas(self):
+        """Return leaf assignment areas scoped to the selected demo country.
+
+        Looks up ``spp.area`` records loaded from ``spp_demo`` for
+        ``self.country_code`` via ``ir.model.data`` so unrelated areas (from
+        other countries or deeper test fixtures) are never selected. Within the
+        country's hierarchy, selects the deepest populated ``area_level``
+        (level 2 municipalities for PHL, level 3 GN divisions/villages for
+        LKA/TGO), preferring areas with ``geo_polygon`` when available.
+        """
+        Area = self.env["spp.area"]
+        country_code = self.country_code or "phl"
+        prefix = f"area_{country_code}_"
+        imd_records = (
+            self.env["ir.model.data"]
+            .sudo()  # nosemgrep: odoo-sudo-without-context
+            .search(
+                [
+                    ("module", "=", "spp_demo"),
+                    ("model", "=", "spp.area"),
+                    ("name", "=like", f"{prefix}%"),
+                ]
+            )
+            .filtered(lambda rec: rec.name.startswith(prefix))
+        )
+        country_areas = Area.browse(imd_records.mapped("res_id")).exists()
+        if not country_areas:
+            return Area.browse()
+
+        target_level = max(country_areas.mapped("area_level"))
+        leaf_areas = country_areas.filtered(lambda a: a.area_level == target_level).sorted("id")
+        if "geo_polygon" in Area._fields:
+            with_polygons = leaf_areas.filtered("geo_polygon")
+            if with_polygons:
+                return with_polygons
+        return leaf_areas
+
     def _assign_registrant_areas(self, stats):
         """Assign geographic areas to registrants.
 
         Strategy:
         1. Assign specific areas to story registrants (locale-aware)
-        2. Assign random municipalities to remaining groups
-        3. Individual members inherit area_id from their group
+        2. Assign random country-scoped leaf areas to remaining unassigned groups
+        3. Propagate group ``area_id`` to active individual members lacking one
+        4. Assign random country-scoped leaf areas to unassigned standalone individuals
 
         Args:
             stats: Statistics dictionary to update
         """
-        Area = self.env["spp.area"]
         Partner = self.env["res.partner"]
+        Membership = self.env["spp.group.membership"]
 
-        # Get all level 3 areas (municipalities) that have geo_polygon data
-        municipalities = Area.search([("area_level", "=", 3), ("geo_polygon", "!=", False)])
-
-        if not municipalities:
-            # Fall back to any level 3 areas even without polygons
-            municipalities = Area.search([("area_level", "=", 3)])
-
-        if not municipalities:
-            _logger.warning("[spp.mis.demo] No municipalities found, skipping area assignment")
-            stats["areas_assigned"] = 0
-            return
-
-        _logger.info("[spp.mis.demo] Found %d municipalities for area assignment", len(municipalities))
-
-        # Step 1: Assign specific areas to story registrants
+        # Step 1: Always assign specific areas to story registrants
         locale = self.env.context.get("demo_locale", "fil_PH")
         story_assigned = self._assign_story_areas(locale)
 
-        # Step 2: Get all groups (households) without area_id
-        groups = Partner.search(
-            [
-                ("is_group", "=", True),
-                ("is_registrant", "=", True),
-                ("area_id", "=", False),
-            ]
-        )
+        # Resolve country-scoped leaf areas (e.g., level 2 municipalities for PHL,
+        # level 3 GN divisions/villages for LKA/TGO)
+        municipalities = self._get_country_assignment_areas()
+        if municipalities:
+            _logger.info(
+                "[spp.mis.demo] Found %d country-scoped areas (%s) for area assignment",
+                len(municipalities),
+                self.country_code,
+            )
+        else:
+            _logger.warning(
+                "[spp.mis.demo] No country-scoped demo areas found for %s; skipping random area assignment",
+                self.country_code,
+            )
 
-        if not groups:
-            _logger.info("[spp.mis.demo] All groups already have areas assigned")
-            stats["areas_assigned"] = story_assigned
-            return
-
-        # Assign random municipality to each remaining group
+        # Step 2: Assign random country-scoped areas to remaining unassigned groups
         groups_assigned = story_assigned
-        for group in groups:
-            municipality = random.choice(municipalities)
-            group.write({"area_id": municipality.id})
-            groups_assigned += 1
+        if municipalities:
+            groups = Partner.search(
+                [
+                    ("is_group", "=", True),
+                    ("is_registrant", "=", True),
+                    ("area_id", "=", False),
+                ]
+            )
+            group_ids_by_area = {}
+            for group in groups:
+                municipality = random.choice(municipalities)
+                group_ids_by_area.setdefault(municipality.id, []).append(group.id)
+                groups_assigned += 1
 
-            # Members inherit area from group
-            members = Partner.search([("group_membership_ids.group", "=", group.id)])
-            if members:
-                members.write({"area_id": municipality.id})
+            for area_id, group_ids in group_ids_by_area.items():
+                Partner.browse(group_ids).write({"area_id": area_id})
 
-        # Also assign areas to standalone individuals without area_id
-        individuals = Partner.search(
+        # Step 3: Ensure active individual members inherit their group's area_id
+        unassigned_memberships = Membership.search(
             [
-                ("is_group", "=", False),
-                ("is_registrant", "=", True),
-                ("area_id", "=", False),
-                ("individual_membership_ids", "=", False),
+                ("group.area_id", "!=", False),
+                ("individual.area_id", "=", False),
+                ("individual.is_registrant", "=", True),
+                ("is_ended", "=", False),
             ]
         )
-        for ind in individuals:
-            municipality = random.choice(municipalities)
-            ind.write({"area_id": municipality.id})
+        member_ids_by_area = {}
+        for membership in unassigned_memberships:
+            member_ids_by_area.setdefault(membership.group.area_id.id, set()).add(membership.individual.id)
+        for area_id, member_ids in member_ids_by_area.items():
+            Partner.browse(list(member_ids)).write({"area_id": area_id})
+
+        # Step 4: Assign areas to standalone individuals without area_id
+        if municipalities:
+            individuals = Partner.search(
+                [
+                    ("is_group", "=", False),
+                    ("is_registrant", "=", True),
+                    ("area_id", "=", False),
+                    ("individual_membership_ids", "=", False),
+                ]
+            )
+            ind_ids_by_area = {}
+            for ind in individuals:
+                municipality = random.choice(municipalities)
+                ind_ids_by_area.setdefault(municipality.id, []).append(ind.id)
+            for area_id, ind_ids in ind_ids_by_area.items():
+                Partner.browse(ind_ids).write({"area_id": area_id})
 
         stats["areas_assigned"] = groups_assigned
         _logger.info("[spp.mis.demo] Assigned areas to %d groups (%d story-specific)", groups_assigned, story_assigned)
@@ -4145,9 +4235,13 @@ class SPPMISDemoGenerator(models.TransientModel):
             registrant.write({"area_id": area.id})
             assigned += 1
 
-            # If group, also assign to members
+            # If group, also assign to active individual members
             if registrant.is_group:
-                members = Partner.search([("group_membership_ids.group", "=", registrant.id)])
+                members = (
+                    self.env["spp.group.membership"]
+                    .search([("group", "=", registrant.id), ("is_ended", "=", False)])
+                    .mapped("individual")
+                )
                 if members:
                     members.write({"area_id": area.id})
 

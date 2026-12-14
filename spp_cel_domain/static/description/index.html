@@ -522,6 +522,55 @@ contexts</li>
 </div>
 </div>
 <div class="section" id="section-1">
+<h1>19.0.2.1.4</h1>
+<ul class="simple">
+<li>fix(executor): probe for the legacy metric evaluation service by
+capability, not by model name. <tt class="docutils literal">_exec_metric</tt> and the
+aggregate-metric path took the presence of <tt class="docutils literal">spp.indicator</tt> in the
+registry to mean the retired <tt class="docutils literal">spp_indicators</tt> service (with
+<tt class="docutils literal">evaluate()</tt>) was installed; OpenSPP2’s <tt class="docutils literal">spp_indicator</tt> reuses
+that model name for an unrelated configuration model, so wherever it
+is installed every <tt class="docutils literal">metric()</tt> over a variable whose cache was not
+fresh raised <tt class="docutils literal">AttributeError</tt> inside the executor and the whole
+expression compiled to an error instead of the documented graceful
+empty result. Both sites now return no matches, log a warning and
+record a <tt class="docutils literal">no_service</tt> entry in the metrics info when no model
+exposes the service’s <tt class="docutils literal">evaluate()</tt> and
+<tt class="docutils literal">enqueue_refresh_from_domain()</tt>, instead of raising. Note for
+deployers: on such databases a <tt class="docutils literal">metric()</tt> over a not-fresh cached
+variable therefore yields an empty match set rather than an error, the
+same degradation every database without <tt class="docutils literal">spp_indicator</tt> already had
+(#443)</li>
+</ul>
+</div>
+<div class="section" id="section-2">
+<h1>19.0.2.1.3</h1>
+<ul class="simple">
+<li>fix: recognise <tt class="docutils literal">me</tt> as a CEL context identifier. The resolver
+rewrites cached variables (and the DCI override rewrites dotted
+accessors) into <tt class="docutils literal"><span class="pre">metric('&lt;accessor&gt;',</span> me)</tt> before identifiers are
+extracted; because <tt class="docutils literal">me</tt> was missing from
+<tt class="docutils literal">CEL_CONTEXT_IDENTIFIERS</tt>, <tt class="docutils literal">validate_expression</tt> /
+<tt class="docutils literal">validate_formula_expression</tt> wrongly reported valid expressions as
+<tt class="docutils literal">Undefined variables: me</tt>. <tt class="docutils literal">me</tt> is the individual record proxy in
+the eval context, so it is now a recognised context identifier.</li>
+</ul>
+</div>
+<div class="section" id="section-3">
+<h1>19.0.2.1.2</h1>
+<ul class="simple">
+<li>fix(security): key metric cache lookups strictly by the requested
+params. The provider clause used to fall back to param-agnostic cache
+rows (<tt class="docutils literal">(provider, &quot;&quot;)</tt> and <tt class="docutils literal"><span class="pre">(&quot;&quot;,</span> &quot;&quot;)</tt>), so a parameterized
+<tt class="docutils literal"><span class="pre">metric(...,</span> <span class="pre">arg=…)</span></tt> predicate could be satisfied by an
+unparameterized/legacy cached value — silently selecting subjects by a
+less-specific value in eligibility/targeting/DCI-search flows. Reads
+are now keyed by the exact <tt class="docutils literal">params_hash</tt> (both the freshness
+preflight and the SQL fast path), and the compute/refresh path
+re-caches under the correct params key.</li>
+</ul>
+</div>
+<div class="section" id="section-4">
 <h1>19.0.2.1.1</h1>
 <ul class="simple">
 <li>fix(executor): include households with no matching memberships for
@@ -529,7 +578,7 @@ contexts</li>
 comparison without a base domain</li>
 </ul>
 </div>
-<div class="section" id="section-2">
+<div class="section" id="section-5">
 <h1>19.0.2.1.0</h1>
 <ul class="simple">
 <li>feat(sql): compile CEL ternary expressions to SQL CASE via
@@ -541,7 +590,7 @@ compilation</li>
 <li>test(translator): add coverage for the CEL translation cache helpers</li>
 </ul>
 </div>
-<div class="section" id="section-3">
+<div class="section" id="section-6">
 <h1>19.0.2.0.0</h1>
 <ul class="simple">
 <li>Initial migration to OpenSPP2</li>

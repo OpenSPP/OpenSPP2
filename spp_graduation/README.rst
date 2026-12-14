@@ -122,17 +122,31 @@ UI Location
 Security
 ~~~~~~~~
 
-+-------------------------------------------------+----------------------------------+
-| Group                                           | Access                           |
-+=================================================+==================================+
-| ``spp_graduation.group_spp_graduation_user``    | Read pathways/criteria;          |
-|                                                 | read/write/create own            |
-|                                                 | assessments (no delete); full    |
-|                                                 | CRUD on own criteria responses   |
-+-------------------------------------------------+----------------------------------+
-| ``spp_graduation.group_spp_graduation_manager`` | Full CRUD on all graduation      |
-|                                                 | models                           |
-+-------------------------------------------------+----------------------------------+
++------------------------------------------------------+----------------------------------+
+| Group                                                | Access                           |
++======================================================+==================================+
+| ``spp_graduation.group_spp_graduation_user``         | Read pathways/criteria;          |
+|                                                      | read/write/create own            |
+|                                                      | assessments in draft (no         |
+|                                                      | delete); full CRUD on own        |
+|                                                      | criteria responses while in      |
+|                                                      | draft                            |
++------------------------------------------------------+----------------------------------+
+| ``spp_graduation.group_spp_graduation_manager``      | Full CRUD on all graduation      |
+|                                                      | models; approve assessments      |
+|                                                      | assessed by another user, reject |
+|                                                      | submitted assessments, and reset |
+|                                                      | submitted or rejected            |
+|                                                      | assessments to draft             |
++------------------------------------------------------+----------------------------------+
+| ``spp_graduation.group_spp_graduation_self_approve`` | Opt-in override (assigned to     |
+|                                                      | nobody by default) allowing a    |
+|                                                      | Graduation Manager in            |
+|                                                      | single-officer deployments to    |
+|                                                      | approve assessments where they   |
+|                                                      | are also the assessor; requires  |
+|                                                      | ``group_spp_graduation_manager`` |
++------------------------------------------------------+----------------------------------+
 
 Record rules restrict users to assessments where
 ``assessor_id = current user`` and responses on those assessments.
@@ -631,6 +645,23 @@ Test 10: Edge Cases
 
 Changelog
 =========
+
+19.0.2.0.2
+~~~~~~~~~~
+
+- fix(security): harden graduation assessment workflow boundaries across
+  ORM and views. ``action_approve``, ``action_reject``, and
+  ``action_reset_draft`` require ``group_spp_graduation_manager``, and
+  approval requires a manager independent of ``assessor_id`` unless the
+  manager is also explicitly assigned the opt-in
+  ``group_spp_graduation_self_approve`` group (unassigned by default for
+  single-officer deployments). Interactive creation starts in ``draft``,
+  duplication resets workflow and approval outcome fields to a fresh
+  draft, non-draft assessments freeze content, assignment
+  (``assessor_id``), and criteria responses
+  (``spp.graduation.criteria.response``) until a manager resets to
+  draft, and form views align readonly states, Approve button
+  visibility, and status messages with the ORM.
 
 19.0.2.0.1
 ~~~~~~~~~~

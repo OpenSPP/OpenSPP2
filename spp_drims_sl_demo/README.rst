@@ -103,6 +103,24 @@ Group                             Access
 ``spp_drims.group_drims_manager`` Full CRUD
 ================================= =========
 
+Before upgrading a non-demo database, staff using the built-in
+``spp_drims_sl_demo`` accounts must move to individually assigned real
+accounts. Reassign active work and approvals, and verify a separate
+active administrator account (and a real active national approver if
+also upgrading ``spp_drims_sl``). Archiving identifies these built-in
+user records by XML ID (``spp_drims_sl_demo.user_*``), so they are still
+archived even if renamed or given a new login or password. Do not
+reactivate built-in demo accounts in production.
+
+On databases installed without demo data, ``post_init_hook`` (and the
+``19.0.2.1.1`` post-migration on ``-u spp_drims_sl_demo`` upgrades from
+``19.0.2.1.0`` or earlier) archives the six default-credential demo
+users while leaving unrelated users untouched. Intentional demo
+generation via **Settings > Demo Data > Load DRIMS Demo** continues to
+work while those accounts stay archived. To log in with these demo
+accounts on a non-production instance installed without demo data,
+reactivate them deliberately under **Settings > Users**.
+
 Extension Points
 ~~~~~~~~~~~~~~~~
 
@@ -129,6 +147,23 @@ Dependencies
 
 Changelog
 =========
+
+19.0.2.1.1
+~~~~~~~~~~
+
+- fix(security): archive the six default-credential DRIMS-SL demo users
+  (``kumari``, ``rajitha``, ``silva``, ``perera``, ``fernando``,
+  ``secretary``) on a production install via a ``post_init_hook``
+  reusing ``spp_drims_sl``'s helper, keeping them active only when demo
+  data is enabled. Upgrade note: the ``19.0.2.1.1`` post-migration
+  archives those same accounts on ``-u spp_drims_sl_demo`` from
+  ``19.0.2.1.0`` or earlier (since ``post_init_hook`` does not run on
+  upgrade), is idempotent on repeated runs, leaves unrelated users
+  untouched, and is a no-op when demo data is enabled. Intentional demo
+  generation via the wizard continues to work while those accounts stay
+  archived. To log in interactively with these demo accounts on a
+  non-production instance installed without demo data, reactivate them
+  explicitly under Settings > Users.
 
 19.0.2.1.0
 ~~~~~~~~~~

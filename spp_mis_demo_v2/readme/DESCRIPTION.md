@@ -70,6 +70,8 @@ Running the generator twice with the same seed produces identical output.
 | ------------------------------ | --------- |
 | `spp_security.group_spp_admin` | Full CRUD |
 
+On databases installed without demo data, `post_init_hook` (and the `19.0.2.1.6` post-migration on `-u spp_mis_demo_v2` upgrades from `19.0.2.1.5` or earlier) archives the seven default-credential MIS demo users while leaving `base.user_admin` and `spp_demo` accounts untouched. Move any real staff off those built-in demo accounts before upgrading. On demo/evaluation databases (`module.demo` enabled) they stay active. When **Create Change Requests** (`create_change_requests`) is enabled, `action_generate()` checks before writing any data that both `demo_cr_local_validator` (`spp_mis_demo_v2.demo_user_cr_local_validator`) and `demo_cr_hq_validator` (`spp_mis_demo_v2.demo_user_cr_hq_validator`) exist and are active, raising a `UserError` otherwise with no admin fallback or implicit reactivation. On a non-production instance installed without demo data, activate those validator accounts under **Settings > Users** on isolated demo systems only, or disable **Create Change Requests** (`create_change_requests=False`) to generate the remaining MIS demo data.
+
 ### Extension Points
 
 - Override `_create_demo_programs()` to customize program definitions

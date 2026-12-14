@@ -254,6 +254,15 @@ Dependencies
 Changelog
 =========
 
+19.0.2.4.1
+~~~~~~~~~~
+
+- test(spp_programs): use valid E.164 phone numbers in the in-kind
+  entitlement manager service point test fixtures so service point
+  creation passes phone validation when ``spp_audit`` is installed,
+  retaining active and disabled service point coverage and verifying
+  ``phone_sanitized``.
+
 19.0.2.4.0
 ~~~~~~~~~~
 

@@ -6,3 +6,4 @@ from . import test_approval_security
 from . import test_cel_evaluator_security
 from . import test_cel_view
 from . import test_approval_review_no_create
+from . import test_resubmission_review_lifecycle

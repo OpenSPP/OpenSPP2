@@ -104,7 +104,11 @@ class SPPCRDetailBase(models.AbstractModel):
 
         Mirrors the view-level readonly (approval_state not in draft/revision) at
         the server so it cannot be bypassed via RPC. Editing requires resetting
-        the CR to draft, which re-routes the approval.
+        the CR to draft, which re-routes the approval. There is no exemption:
+        frozen post-submit repair prefills inside ``create()`` via
+        ``_prefill_values()`` so it never reaches this guard, while ordinary
+        editable draft/revision creation still calls ``prefill_from_registrant()``
+        after binding.
         """
         for rec in self:
             change_request = rec.change_request_id
@@ -128,7 +132,29 @@ class SPPCRDetailBase(models.AbstractModel):
 
     def write(self, vals):
         self._assert_content_editable(vals)
+        # Once a requester alters a protected content field in draft or
+        # revision, the detail is no longer an untouched post-submit
+        # reconstruction and should be treated as a user-authored proposal.
+        reconstructed_to_clear = self.env["spp.change.request"]
+        for rec in self:
+            change_request = rec.change_request_id
+            if not (
+                change_request
+                and change_request.is_detail_reconstructed
+                and change_request.approval_state in ("draft", "revision")
+            ):
+                continue
+            for field_name in rec._protected_content_fields(change_request):
+                if field_name not in vals or field_name not in rec._fields:
+                    continue
+                if normalize_frozen_value(vals[field_name]) != normalize_frozen_value(rec[field_name]):
+                    reconstructed_to_clear |= change_request
+                    break
+
         result = super().write(vals)
+        if reconstructed_to_clear:
+            # nosemgrep: odoo-sudo-without-context
+            reconstructed_to_clear.sudo().write({"is_detail_reconstructed": False})
         if "field_to_modify" in vals:
             for rec in self:
                 if rec.change_request_id:
@@ -274,27 +300,45 @@ class SPPCRDetailBase(models.AbstractModel):
         """
         return {}
 
+    def _prefill_values(self):
+        """The registrant's current values for the fields in _get_prefill_mapping().
+
+        Works on a ``new()`` record as well as a stored one, so frozen
+        post-submit repair in ``_ensure_detail`` can pass the result straight
+        into ``create()`` without triggering a post-submit write. Ordinary
+        draft/revision detail creation continues to call
+        ``prefill_from_registrant()`` after binding. Only truthy registrant
+        values are included.
+        """
+        self.ensure_one()
+        if not self.registrant_id:
+            return {}
+
+        values = {}
+        for detail_field, registrant_field in self._get_prefill_mapping().items():
+            registrant_value = getattr(self.registrant_id, registrant_field, False)
+            if not registrant_value:
+                continue
+            if isinstance(registrant_value, models.BaseModel):
+                # create() takes an id where write() also accepts a recordset.
+                registrant_value = registrant_value.id
+            values[detail_field] = registrant_value
+        return values
+
     def prefill_from_registrant(self):
         """Pre-fill detail fields from registrant.
 
         This method updates the current record with values from the registrant
-        based on the mapping defined in _get_prefill_mapping().
+        based on the mapping defined in _get_prefill_mapping(). It is the
+        extension hook invoked by ``_ensure_detail`` on ordinary editable
+        draft/revision creation after binding the detail record. Because it
+        performs a write, on a submitted request the detail-level freeze
+        applies to it; frozen post-submit repair uses ``_prefill_values()``
+        inside ``create()`` instead.
 
-        Override _get_prefill_mapping() in detail models to enable prefilling.
+        Override _get_prefill_mapping() in detail models to enable prefilling,
+        or override this method for custom draft-time prefill behaviour.
         """
-        self.ensure_one()
-        if not self.registrant_id:
-            return
-
-        mapping = self._get_prefill_mapping()
-        if not mapping:
-            return
-
-        values = {}
-        for detail_field, registrant_field in mapping.items():
-            registrant_value = getattr(self.registrant_id, registrant_field, False)
-            if registrant_value:
-                values[detail_field] = registrant_value
-
+        values = self._prefill_values()
         if values:
             self.write(values)
