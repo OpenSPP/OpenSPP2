@@ -116,3 +116,17 @@ class TestSolmaraDemo(TransactionCase):
         with self.assertRaises(UserError):
             self.wizard.action_intake()
         self.assertEqual(self.registrants.search_count(self.domain), 31)
+
+    def test_refuse_another_company(self):
+        self.env["res.company"].create({"name": "Second training company"})
+        with self.assertRaises(UserError):
+            self.wizard.action_baseline()
+        self.assertFalse(self.registrants.search(self.domain))
+
+    def test_refuse_marker_mismatch(self):
+        self.wizard.action_baseline()
+        self.env["ir.config_parameter"].set_param(solmara_demo.MARKER, "0:0")
+        with self.assertRaises(UserError):
+            self.wizard.action_intake()
+        self.assertEqual(self.registrants.search_count(self.domain), 30)
+        self.assertFalse(self.env["spp.program.membership"].search([]))

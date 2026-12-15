@@ -10,8 +10,10 @@ records, create users, download data or start jobs.
    after 24 March 2026 so that the registry accepts the story dates.
 2. As a Settings administrator with unrestricted area access, update the Apps
    list, clear the Apps filter, search for `spp_demo_solmara` and install it.
-   It depends on `spp_programs`. No separate data import is needed.
-3. Go to **Settings > Registry > Configuration > Solmara Demo**.
+   The module uses `spp_programs`. No separate data import is needed.
+3. Open **Settings > Registry > Configuration > Solmara Demo**. The parent
+   menus require OpenSPP Administrator or Registry Configuration Administrator
+   access. Settings administrators normally inherit OpenSPP Administrator.
 
 ## Show the household
 
@@ -30,9 +32,10 @@ records, create users, download data or start jobs.
 
 Repeating either step opens the current record. January never reverses March.
 Use a fresh database to start again. Parallel training databases may use the
-prefix `solmara_demo_` followed by a unique name. It refuses pre-existing registry or programme
-data, conflicting setup records and inconsistent replays. Do not install this
-demo in a live registry. Uninstalling the module does not undo registry data.
+prefix `solmara_demo_` followed by a unique name. The wizard refuses existing
+registry or programme data, conflicting setup records and inconsistent replays.
+Do not install this demo in a live registry. Uninstalling the module does not
+undo registry data.
 
 ## Source
 

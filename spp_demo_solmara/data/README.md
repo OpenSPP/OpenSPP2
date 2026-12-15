@@ -17,3 +17,6 @@ checks the SHA-256 digest of each extract before use.
   `place_id` appears in the households' `settlementId` column.
 - From `data/country/timeline.csv` keep only E-008, E-012, E-013 and E-014. The dates of
   the birth and intake come from E-012 and E-014.
+
+The name Nela Corgan in the intake step comes from the narrative of Atlas event E-012.
+The January list has no identifier for the newborn.
