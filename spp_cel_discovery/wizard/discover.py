@@ -3,6 +3,7 @@
 
 import re
 from contextlib import contextmanager
+from urllib.parse import urlsplit
 
 from odoo import Command, fields, models
 from odoo.exceptions import AccessError, UserError
@@ -12,18 +13,41 @@ from ..services.directory import Directory, DirectoryError, validate_base_url
 _MANAGER = "spp_cel_domain.group_cel_domain_manager"
 _PARAMETER = "spp_cel_discovery.directory_url"
 _MAX_SERVICES = 200
+_DSP_PROFILE = "https://w3id.org/dspace/2025/1"
 _SERVICE_FIELDS = {
     "service_id": "serviceId",
     "record_id": "recordId",
-    "participant_id": "participantId",
     "origin_id": "originId",
     "origin_url": "originUrl",
 }
 
 
 def _text(value):
-    if not isinstance(value, str) or not value.strip() or len(value) > 4096 or not value.isprintable():
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 4096
+        or not value.isprintable()
+        or re.search(r"\s", value)
+    ):
         raise DirectoryError("Invalid public metadata.")
+    return value
+
+
+def _uri(value, *, public_url=False):
+    """Keep the original claim. Public document URLs are displayed, never followed."""
+    try:
+        parts = urlsplit(_text(value))
+        if not parts.scheme or not (parts.netloc or parts.path):
+            raise DirectoryError("Invalid identifier.")
+        if parts.scheme in ("https", "http") and (not parts.hostname or parts.port == 0 or "@" in parts.netloc):
+            raise DirectoryError("Invalid HTTP identifier.")
+    except ValueError:
+        raise DirectoryError("Invalid identifier.") from None
+    if public_url:
+        loopback = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
+        if (parts.scheme != "https" and not loopback) or "?" in value or "#" in value or "//" in parts.path:
+            raise DirectoryError("Invalid publication URL.")
     return value
 
 
@@ -60,16 +84,24 @@ def _services(env, response, origin=None):
     for row in rows:
         if not isinstance(row, dict) or row.get("serviceKind") != "data-service":
             raise DirectoryError("Unexpected service.")
+        profiles = row.get("conformsTo", [])
+        if not isinstance(profiles, list) or len(profiles) > 256 or any(_uri(p) == _DSP_PROFILE for p in profiles):
+            raise DirectoryError("Unexpected service profile.")
         service = {field: _text(row.get(key)) for field, key in _SERVICE_FIELDS.items()}
         service["name"] = _label(row.get("title"))
-        service["publisher"] = _label(row.get("publisher"))
+        # DCAT publisher claims are independent. Never infer a participant from either one.
+        service["participant_id"] = _text(row["participantId"]) if "participantId" in row else False
+        service["publisher"] = _label(row["publisher"]) if "publisher" in row else False
+        service["publisher_id"] = _uri(row["publisherId"]) if "publisherId" in row else False
         record = service["record_id"]
         if record in result or (origin and service["origin_id"] != origin):
             raise DirectoryError("Unexpected publication.")
         service["origin_digest"] = _digest(row.get("originContentDigest"))
         # Services may be descriptions only. Do not offer an unvalidated connection.
-        endpoint = row.get("endpointUrl")
-        service["endpoint_url"] = _text(endpoint) if endpoint else False
+        service["endpoint_url"] = _text(row["endpointUrl"]) if "endpointUrl" in row else False
+        service["contract_url"] = (
+            _uri(row["endpointDescription"], public_url=True) if "endpointDescription" in row else False
+        )
         result[record] = service
     return revision, result
 
@@ -79,39 +111,54 @@ def _valid_path(path):
         return True
     if not path.startswith("/") or len(path) > 2048:
         return False
+    parameters = set()
     for part in path[1:].split("/"):
         if part.startswith("{") and part.endswith("}"):
             part = part[1:-1]
-            if len(part) > 128:
+            if len(part) > 128 or part in parameters:
                 return False
+            parameters.add(part)
         if part in (".", "..") or not re.fullmatch(r"[a-zA-Z0-9._~-]+", part):
             return False
     return True
 
 
-def _describe(env, response):
+def _describe(env, response, contract_url):
     rows = response.get("items")
     if not isinstance(rows, list) or len(rows) > 256:
         raise DirectoryError("Invalid operation list.")
     if not rows:
-        if "openapiDigest" in response:
+        if "openapiDigest" in response or "contractUrl" in response:
             raise DirectoryError("Unexpected contract.")
         return False, env._("No operations published")
+    if not contract_url or response.get("contractUrl") != contract_url:
+        raise _changed(env)
     lines = {}
+    identifiers = set()
+    templates = {}
     for row in rows:
         if not isinstance(row, dict):
             raise DirectoryError("Invalid operation.")
-        identifier = _text(row.get("operationId"))
         method = _text(row.get("method"))
         path = _text(row.get("path"))
         if (
-            identifier in lines
-            or not re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", identifier)
+            (method, path) in lines
             or not _valid_path(path)
             or method not in ("GET", "PUT", "POST", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE")
         ):
             raise DirectoryError("Invalid operation.")
-        lines[identifier] = f"{identifier}   {method} {path}"
+        # OpenAPI disallows distinct paths that differ only in parameter names.
+        shape = re.sub(r"\{[^}]+\}", "{}", path)
+        if templates.setdefault(shape, path) != path:
+            raise DirectoryError("Ambiguous operation path.")
+        prefix = ""
+        if "operationId" in row:
+            identifier = _text(row["operationId"])
+            if identifier in identifiers or not re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", identifier):
+                raise DirectoryError("Invalid operation ID.")
+            identifiers.add(identifier)
+            prefix = f"{identifier}   "
+        lines[method, path] = f"{prefix}{method} {path}"
     return _digest(response.get("openapiDigest")), "\n".join(lines[key] for key in sorted(lines))
 
 
@@ -178,6 +225,7 @@ class DiscoveryService(models.TransientModel):
     directory_url = fields.Char(readonly=True)
     name = fields.Char(string="Service", readonly=True)
     publisher = fields.Char(readonly=True)
+    publisher_id = fields.Char(string="Publisher ID", readonly=True)
     participant_id = fields.Char(string="Participant ID", readonly=True)
     service_id = fields.Char(string="Service ID", readonly=True)
     record_id = fields.Char(string="Record ID", readonly=True)
@@ -186,6 +234,7 @@ class DiscoveryService(models.TransientModel):
     origin_url = fields.Char(string="Publication URL", readonly=True)
     origin_digest = fields.Char(string="Publication Digest", readonly=True)
     endpoint_url = fields.Char(string="Published Endpoint", readonly=True)
+    contract_url = fields.Char(string="Endpoint Description URL", readonly=True)
     operations = fields.Text(string="Published Operations", readonly=True)
     openapi_digest = fields.Char(string="OpenAPI Digest", readonly=True)
     approved_url = fields.Char(string="Approved Endpoint")
@@ -211,7 +260,7 @@ class DiscoveryService(models.TransientModel):
                     details.get("catalogRevision") == revision
                     and details.get("originContentDigest") == self.origin_digest
                 ):
-                    return _describe(self.env, details)
+                    return _describe(self.env, details, self.contract_url)
             raise _changed(self.env)
 
     def action_review(self):

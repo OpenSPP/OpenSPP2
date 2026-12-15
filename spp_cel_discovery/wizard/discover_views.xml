@@ -13,7 +13,9 @@
                     <list create="0" edit="0" delete="0" no_open="1">
                         <field name="name" />
                         <field name="publisher" />
+                        <field name="publisher_id" />
                         <field name="origin_id" />
+                        <field name="service_id" optional="show" />
                         <button type="object" name="action_review" string="Review" />
                     </list>
                 </field>
@@ -37,17 +39,20 @@
                 <group>
                     <field name="company_id" options="{'no_open': True}" />
                     <field name="name" />
-                    <field name="publisher" />
-                    <field name="participant_id" />
+                    <field name="publisher" invisible="not publisher" />
+                    <field name="publisher_id" invisible="not publisher_id" />
+                    <field name="participant_id" invisible="not participant_id" />
                     <field name="service_id" />
                     <field name="endpoint_url" />
                     <field name="operations" />
                 </group>
                 <group string="Source">
                     <field name="directory_url" />
+                    <field name="record_id" />
                     <field name="origin_id" />
                     <field name="origin_url" />
                     <field name="origin_digest" />
+                    <field name="contract_url" invisible="not contract_url" />
                     <field name="openapi_digest" />
                 </group>
                 <separator string="Confirm the connection" invisible="not operations" />

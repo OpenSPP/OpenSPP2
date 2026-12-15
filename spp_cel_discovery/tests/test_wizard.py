@@ -39,6 +39,7 @@ class TestProviderDiscovery(TransactionCase):
             "serviceId": "https://social.example.org/services/openspp",
             "title": "Individual status",
             "endpointUrl": "https://adapter.example.org/govstack/registries",
+            "endpointDescription": "https://social.example.org/openapi.json",
         }
         revision = "sha256:" + "b" * 64
         self.catalog = {"catalogRevision": revision, "items": [self.service]}
@@ -47,6 +48,7 @@ class TestProviderDiscovery(TransactionCase):
             "serviceId": self.service["serviceId"],
             "catalogRevision": revision,
             "originContentDigest": self.service["originContentDigest"],
+            "contractUrl": self.service["endpointDescription"],
             "openapiDigest": "sha256:" + "c" * 64,
             "items": [
                 {"operationId": "lookupIndividuals", "method": "POST", "path": "/v1/collections/individuals/lookup"}
@@ -105,6 +107,115 @@ class TestProviderDiscovery(TransactionCase):
             item.with_user(self.viewer).action_prepare()
         self.factory.assert_not_called()
 
+    def test_dcat_without_participant_or_publisher_uses_method_and_path(self):
+        self.service.pop("participantId")
+        self.service.pop("publisher")
+        self.operations["items"] = [
+            {"method": "POST", "path": "/lookup"},
+            {"method": "GET", "path": "/lookup"},
+            {"method": "GET", "path": "/lookup/{id}", "operationId": "getIndividual"},
+        ]
+        item = self._search()
+        item.action_review()
+        self.assertFalse(item.participant_id)
+        self.assertFalse(item.publisher)
+        self.assertFalse(item.publisher_id)
+        self.assertEqual(item.contract_url, self.operations["contractUrl"])
+        self.assertEqual(item.operations, "GET /lookup\ngetIndividual   GET /lookup/{id}\nPOST /lookup")
+        item.approved_url = item.endpoint_url
+        self.operations["items"].reverse()
+        self.assertFalse(item.action_prepare()["context"]["default_active"])
+        self.operations["items"][0].pop("operationId")
+        with self.assertRaises(UserError):
+            item.action_prepare()
+
+    def test_publisher_id_alone_is_not_a_name_or_participant(self):
+        self.service.pop("participantId")
+        self.service.pop("publisher")
+        self.service["publisherId"] = "urn:example:publisher:1"
+        item = self._search()
+        item.action_review()
+        self.assertFalse(item.participant_id)
+        self.assertFalse(item.publisher)
+        self.assertEqual(item.publisher_id, self.service["publisherId"])
+        with Form(item) as review:
+            self.assertEqual(review.publisher_id, self.service["publisherId"])
+            self.assertEqual(review.record_id, self.service["recordId"])
+            self.assertEqual(review.contract_url, self.operations["contractUrl"])
+            review.approved_url = "https://adapter.example.org/govstack/registries"
+        self.assertFalse(item.action_prepare()["context"]["default_active"])
+        self.service["publisherId"] = "urn:example:publisher:2"
+        with self.assertRaises(UserError):
+            item.action_prepare()
+        self.service.pop("publisherId")
+        with self.assertRaises(UserError):
+            item.action_prepare()
+
+    def test_malformed_optional_metadata_is_not_absent(self):
+        for key in ("participantId", "publisher", "publisherId", "endpointUrl", "endpointDescription"):
+            for value in (None, False, 0, [], "", "  ", "control\n"):
+                self.catalog["items"] = [{**self.service, key: value}]
+                with self.subTest(key=key, value=value), self.assertRaises(UserError):
+                    self._search()
+        for value in ("relative", "https://", "https://[bad", "https://social.example.org:bad"):
+            self.catalog["items"] = [dict(self.service, publisherId=value)]
+            with self.subTest(publisher=value), self.assertRaises(UserError):
+                self._search()
+        self.catalog["items"] = [self.service]
+        item = self._search()
+        for value in (None, False, 0, [], "", "  ", "control\n"):
+            self.operations["items"][0]["operationId"] = value
+            with self.subTest(value=value), self.assertRaises(UserError):
+                item.action_review()
+
+    def test_duplicate_route_or_identifier_cannot_mask_an_operation(self):
+        item = self._search()
+        first = self.operations["items"][0]
+        for second in (
+            dict(first, path="/another"),
+            dict(first, operationId="another"),
+            {"method": first["method"], "path": first["path"]},
+        ):
+            self.operations["items"] = [first, second]
+            with self.subTest(second=second), self.assertRaises(UserError):
+                item.action_review()
+
+    def test_ambiguous_path_templates_are_not_reviewable(self):
+        item = self._search()
+        for paths in (["/people/{id}/{id}"], ["/people/{id}", "/people/{name}"]):
+            self.operations["items"] = [{"method": "GET", "path": path} for path in paths]
+            with self.subTest(paths=paths), self.assertRaises(UserError):
+                item.action_review()
+
+    def test_service_cannot_offer_a_dsp_profile(self):
+        for profiles in (["https://w3id.org/dspace/2025/1"], "invalid", [None], None):
+            self.service["conformsTo"] = profiles
+            with self.subTest(profiles=profiles), self.assertRaises(UserError):
+                self._search()
+        self.client.operations.assert_not_called()
+
+    def test_malformed_contract_url_cannot_match_by_equality(self):
+        for value in ("relative", "https://", "http://insecure.example.org", "https://user@example.org"):
+            self.service["endpointDescription"] = value
+            self.operations["contractUrl"] = value
+            with self.subTest(contract=value), self.assertRaises(UserError):
+                self._search().action_review()
+
+    def test_contract_source_must_still_match_at_handoff(self):
+        item = self._search()
+        item.action_review()
+        item.approved_url = item.endpoint_url
+        self.operations["contractUrl"] = "https://other.example.org/openapi.json"
+        with self.assertRaises(UserError):
+            item.action_prepare()
+        self.service["endpointDescription"] = self.operations["contractUrl"]
+        with self.assertRaises(UserError):
+            item.action_prepare()
+        item = self._search()
+        self.operations.pop("contractUrl")
+        with self.assertRaises(UserError):
+            item.action_review()
+
     def test_cannot_reuse_another_managers_review(self):
         item = self._search()
         peer = new_test_user(
@@ -119,6 +230,7 @@ class TestProviderDiscovery(TransactionCase):
             [self.service, self.service],
             [dict(self.service, originId="different")],
             [dict(self.service, serviceKind="evidence")],
+            [dict(self.service, serviceKind="dsp-connector")],
             [dict(self.service, originContentDigest="bad")],
         ):
             self.catalog["items"] = rows
@@ -126,10 +238,17 @@ class TestProviderDiscovery(TransactionCase):
                 self._search()
 
     def test_two_sources_claiming_same_service_stay_separate(self):
+        self.service.pop("participantId")
+        self.service["publisherId"] = "urn:example:publisher:1"
         wizard = self.Wizard.create({})
         self.catalog["items"].append(dict(self.service, originId="other", recordId="urn:example:record:2"))
         wizard.action_find()
         self.assertEqual(set(wizard.service_ids.mapped("origin_id")), {"social", "other"})
+        item = wizard.service_ids.filtered(lambda service: service.origin_id == "social")
+        self.catalog["items"] = [self.catalog["items"][1]]
+        with self.assertRaises(UserError):
+            item.action_review()
+        self.client.operations.assert_not_called()
 
     def test_changed_approval_or_directory_stops_handoff(self):
         item = self._search()
@@ -180,6 +299,7 @@ class TestProviderDiscovery(TransactionCase):
     def test_no_operation_is_not_an_access_decision(self):
         item = self._search()
         self.operations.pop("openapiDigest")
+        self.operations.pop("contractUrl")
         self.operations["items"] = []
         item.action_review()
         self.assertFalse(item.openapi_digest)
