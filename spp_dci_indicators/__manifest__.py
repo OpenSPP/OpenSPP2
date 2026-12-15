@@ -2,7 +2,7 @@
 {
     "name": "OpenSPP DCI Indicators",
     "summary": "DCI data integration with CEL eligibility expressions",
-    "version": "19.0.1.0.2",
+    "version": "19.0.1.0.3",
     "category": "OpenSPP/Integration",
     "author": "OpenSPP.org",
     "website": "https://github.com/OpenSPP/OpenSPP2",

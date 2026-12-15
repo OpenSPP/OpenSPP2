@@ -11,6 +11,8 @@ import logging
 
 from odoo import api, models
 
+from ..exceptions import CELExternalDataError
+
 _logger = logging.getLogger(__name__)
 
 
@@ -74,6 +76,8 @@ class CELService(models.AbstractModel):
                 - explain: Human-readable explanation
                 - valid: Boolean indicating if expression is valid
                 - error: Error message if invalid
+                - error_code: incomplete_external_data for gaps, unsupported_external_metric
+                  for comparisons that cannot use a provider's local answers
         """
         from ..exceptions import CELError, CELSymbolError, CELSyntaxError
 
@@ -151,6 +155,10 @@ class CELService(models.AbstractModel):
             if e.available_symbols:
                 suggestions = ", ".join(sorted(e.available_symbols)[:5])
                 result["error"] += f". Did you mean: {suggestions}?"
+        except CELExternalDataError as e:
+            # An empty Odoo domain matches everyone. Keep the result inert even
+            # for a preview that inspects the domain without checking validity.
+            result.update(error=e.message, error_code=e.code, domain=[("id", "in", [])])
         except CELError as e:
             result["error"] = str(e.message)
         except SyntaxError as e:
@@ -311,9 +319,11 @@ class CELService(models.AbstractModel):
             limit: Max IDs to return (0 = all)
 
         Returns:
-            List of record IDs, or empty list on error
+            List of record IDs. Incomplete external data raises instead of returning no matches.
         """
         result = self.compile_expression(expression, profile, base_domain, limit=limit or 10000)
+        if result.get("error_code"):
+            raise CELExternalDataError(result["error"], result["error_code"])
         if result["valid"]:
             return result["ids"]
         return []
@@ -328,9 +338,11 @@ class CELService(models.AbstractModel):
             base_domain: Optional additional domain filter
 
         Returns:
-            Odoo domain list, or empty list on error
+            Odoo domain list. Incomplete external data raises instead of returning a match-all domain.
         """
         result = self.compile_expression(expression, profile, base_domain)
+        if result.get("error_code"):
+            raise CELExternalDataError(result["error"], result["error_code"])
         if result["valid"]:
             return result["domain"]
         return []

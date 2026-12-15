@@ -8,6 +8,7 @@ filters on the right argument's value.
 
 from unittest.mock import patch
 
+from odoo.exceptions import AccessError
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.spp_dci.schemas.constants import RegistryType
@@ -69,12 +70,25 @@ class TestDCICelMethods(TransactionCase):
 
     # ── materialization ──────────────────────────────────────────────────────
 
+    def test_method_sync_requires_active_current_company_provider(self):
+        for values in ({"active": False}, {"active": True, "company_id": False}):
+            with self.subTest(values=values), patch(GET_STATUS, return_value={}) as get_status:
+                self.dr_provider.write(values)
+                with self.assertRaises(AccessError):
+                    self.Fetcher.sync_for_partners([self.partner.id], variables=self.sev_var)
+                get_status.assert_not_called()
+                self.assertNotIn(self.sev_var, self.Fetcher._dci_backed_variables())
+
     def test_materialize_severity_one_row_per_type(self):
         with patch(GET_STATUS, return_value={"functional_scores": {"Vision": 4, "Hearing": 1}}):
             n = self.Fetcher.sync_for_partners([self.partner.id], variables=self.sev_var)
         self.assertEqual(n, 3)  # Vision, Hearing, Mobility
         rows = self.DV.search([("variable_name", "=", "r.dci.dr.severity"), ("subject_id", "=", self.partner.id)])
         self.assertEqual(len(rows), 3)
+        self.assertCountEqual(
+            [(row.provider, row.params_hash) for row in rows],
+            [(self.dr_provider.code, self.DV._hash_params({"arg": arg})) for arg in ("Vision", "Hearing", "Mobility")],
+        )
 
     def test_materialize_has_event_one_row_per_event(self):
         with patch(VERIFY_BIRTH, return_value={"x": 1}), patch(CHECK_DEATH, return_value=False):

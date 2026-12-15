@@ -25,7 +25,7 @@ OpenSPP DCI Indicators
 Connects OpenSPP's CEL eligibility/indicator engine to external
 DCI-compliant registries (CRVS, Disability Registry). Registry data is
 fetched over the DCI protocol at sync time, cached locally with a TTL,
-and becomes usable in any CEL expression. CEL evaluation compiles to SQL
+and available for direct CEL comparisons. CEL evaluation compiles to SQL
 over the cache and never calls a registry per record, so eligibility
 scales to full populations.
 
@@ -70,11 +70,18 @@ Configuration
 
 1. Configure a DCI Data Source (Settings → Technical → DCI → Data
    Sources) and test the connection
-2. Link a Data Provider to it via the **DCI Integration** tab
+2. Link an active Data Provider in the current company via the **DCI
+   Integration** tab
 3. Point the DCI variables (Studio → Variables → External Source) at
    that provider
 4. Sync: select registrants → **Action ▸ Sync DCI Values** (registrants
    need an identifier the registry recognizes)
+
+After upgrading, sync again before running decisions. Earlier cached
+answers without a provider code cannot establish which provider supplied
+them. A missing, failed or expired answer stops the comparison for the
+selected group. Check the source and refresh the affected records before
+retrying.
 
 Data
 ~~~~
@@ -131,6 +138,16 @@ Dependencies
 
 .. contents::
    :local:
+
+Changelog
+=========
+
+19.0.1.0.3
+~~~~~~~~~~
+
+- Record the current company's active provider code on scalar and
+  parameterized DCI values. Sync again after upgrading to replace
+  untagged answers with verified reads.
 
 Bug Tracker
 ===========

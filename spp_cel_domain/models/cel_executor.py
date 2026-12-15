@@ -8,7 +8,7 @@ from odoo import api, models
 from odoo.fields import Domain
 from odoo.tools.sql import SQL
 
-from ..exceptions import CELMetricsUnavailableError
+from ..exceptions import CELExternalDataError, CELMetricsUnavailableError
 from .cel_queryplan import (
     AND,
     NOT,
@@ -429,7 +429,8 @@ class CelExecutor(models.AbstractModel):
                     expr,
                 )
                 exec_self = self.with_context(cel_mode="preview", cel_request_id=request_id)
-                ids = exec_self._execute_plan(model, plan, metrics_info, as_root=True)
+                # Window actions need JSON-safe IDs, even for a single metric.
+                ids = exec_self._execute_plan(model, plan, metrics_info, as_root=not materialize_sql)
                 # If a fast-path domain override was provided in metrics_info, use it instead of materializing ids
                 override_domain: list[Any] | None = None
                 for mi in metrics_info:
@@ -797,7 +798,7 @@ class CelExecutor(models.AbstractModel):
             except Exception:
                 pass
             if requires_exec_child:
-                child_ids = self._execute_plan(p.child_model, child_subplan)
+                child_ids = self.with_context(cel_child_plan=True)._execute_plan(p.child_model, child_subplan)
             else:
                 child_domain = self._ensure_domain_list(child_domain)
                 try:
@@ -867,7 +868,7 @@ class CelExecutor(models.AbstractModel):
         if child_subplan is not None:
             child_domain, requires_exec_child = self._plan_to_domain(p.child_model, child_subplan)
             if requires_exec_child:
-                child_ids = self._execute_plan(p.child_model, child_subplan)
+                child_ids = self.with_context(cel_child_plan=True)._execute_plan(p.child_model, child_subplan)
             else:
                 child_domain = self._ensure_domain_list(child_domain)
                 try:
@@ -971,7 +972,7 @@ class CelExecutor(models.AbstractModel):
         if child_subplan is not None:
             child_domain, requires_exec_child = self._plan_to_domain(p.child_model, child_subplan)
             if requires_exec_child:
-                child_ids = self._execute_plan(p.child_model, child_subplan)
+                child_ids = self.with_context(cel_child_plan=True)._execute_plan(p.child_model, child_subplan)
             else:
                 child_domain = self._ensure_domain_list(child_domain)
                 child_ids = self.env[p.child_model].search(child_domain).ids
@@ -1086,7 +1087,8 @@ class CelExecutor(models.AbstractModel):
     ) -> list[int]:
         """Evaluate metric comparison and return matching subject IDs for current model.
 
-        Uses openspp.metrics service with mode=fallback.
+        Linked external variables require complete local coverage. Other
+        metrics retain the indicator service fallback.
 
         ``as_root`` is True only when this comparison IS the whole plan: in
         that case the fresh-cache SQL shortcut may return no ids and stash an
@@ -1095,6 +1097,15 @@ class CelExecutor(models.AbstractModel):
         """
         # Check metrics availability
         self._check_metrics_available(p.metric)
+
+        cfg = self.env.context.get("cel_cfg") or {}
+        base_dom = cfg.get("base_domain", [])
+        variable = self._linked_external_variable(p.metric)
+        if variable:
+            period_key = "current" if p.period_key is None else str(p.period_key)
+            domain = self._external_metric_domain(model, base_dom, p, variable, period_key)
+            info = {"metric": p.metric, "period_key": period_key, "path": "sql", "coverage": 1.0}
+            return self._metric_domain_ids(model, base_dom, domain, info, metrics_info, as_root)
 
         # Flush any pending invalidations to ensure cache consistency
         if "spp.indicator.invalidation.buffer" in self.env:
@@ -1107,8 +1118,6 @@ class CelExecutor(models.AbstractModel):
             elif buffer.pending_count() > 0:
                 buffer.flush(force_async=True)
 
-        cfg = self.env.context.get("cel_cfg") or {}
-        base_dom = cfg.get("base_domain", []) if isinstance(cfg.get("base_domain"), list) else []
         period_key = str(p.period_key or "current")
         subject_model = model
         # Resolve flags
@@ -1132,7 +1141,6 @@ class CelExecutor(models.AbstractModel):
             params_hash,
             allow_any_provider,
         )
-        path = "python"
         # SQL fast path
         rhs = p.rhs
         if enable_sql and status.get("status") == "fresh" and self._metric_cmp_supported(p.op, rhs, return_type):
@@ -1148,27 +1156,8 @@ class CelExecutor(models.AbstractModel):
                 allow_any_provider,
             )
             domain = [("id", "in", sql)]
-            path = "sql"
-            if metrics_info is not None:
-                mi = dict(status)
-                mi.update(
-                    {
-                        "metric": p.metric,
-                        "period_key": period_key,
-                        "path": path,
-                    }
-                )
-                if as_root:
-                    mi["override_domain"] = domain
-                metrics_info.append(mi)
-            if as_root:
-                # The comparison is the whole plan: return [] and let
-                # compile_and_preview use override_domain to avoid
-                # materializing ids into a huge 'in' list.
-                return []
-            # Composed inside and/or/not: materialize the matching ids so
-            # set composition (intersection/union) stays correct.
-            return self.env[subject_model].search(self._and_domains(base_dom, domain)).ids
+            info = dict(status, metric=p.metric, period_key=period_key, path="sql")
+            return self._metric_domain_ids(model, base_dom, domain, info, metrics_info, as_root)
         # Preview mode behavior when not fresh
         cel_mode = self.env.context.get("cel_mode")
         preview_cache_only_mode = cel_mode == "preview" and preview_cache_only
@@ -1257,6 +1246,116 @@ class CelExecutor(models.AbstractModel):
             if self._cmp_value(v, p.op, p.rhs):
                 res.append(int(sid))
         return res
+
+    def _metric_domain_ids(self, model, base_dom, domain, info, metrics_info, as_root):
+        if metrics_info is not None:
+            metrics_info.append(info)
+            if as_root:
+                # The comparison is the whole plan: return [] and let
+                # compile_and_preview use override_domain to avoid
+                # materializing ids into a huge 'in' list.
+                info["override_domain"] = domain
+                return []
+        # Composed inside and/or/not: materialize the matching ids so
+        # set composition (intersection/union) stays correct.
+        return self.env[model].search(self._and_domains(base_dom, domain)).ids
+
+    def _linked_external_variable(self, metric, *, aggregate=False):
+        """Match the resolver's name/accessor and context, including explicit metric() calls."""
+        candidates = (
+            self.env["spp.cel.variable"]
+            .with_context(active_test=False)
+            .search(["|", ("cel_accessor", "=", metric), ("name", "=", metric)])
+        )
+        profile = self.env.context.get("cel_profile") or ""
+        context = "individual" if not profile or "individual" in profile else "group"
+        active = candidates.filtered("active")
+        variable = (
+            active.filtered(lambda v: v.applies_to == context)
+            or active.filtered(lambda v: v.applies_to == "both")
+            or active
+            or candidates
+        )[:1]
+        if variable.source_type == "external" and variable.external_provider_id:
+            # The parent domain cannot establish coverage of related subjects.
+            if aggregate or self.env.context.get("cel_child_plan"):
+                raise CELExternalDataError(
+                    self.env._("Compare %s directly. Related-record metrics are unsupported.", variable.cel_accessor),
+                    code="unsupported_external_metric",
+                )
+            return variable
+        return None
+
+    def _external_metric_domain(self, model, base_domain, p, variable, period_key):
+        """Require a usable local answer for every visible subject before comparing.
+
+        Data API pushes and DCI sync both key by accessor and provider code. A
+        legacy untagged value cannot establish source or parameter provenance.
+        """
+        provider = self.env["spp.data.provider"].search(
+            [
+                ("id", "=", variable.external_provider_id.id),
+                ("active", "=", True),
+                ("company_id", "=", self.env.company.id),
+            ]
+        )
+        if not variable.active or not provider:
+            raise CELExternalDataError(
+                self.env._("Check the active variable and provider for %s in this company.", variable.cel_accessor)
+            )
+
+        # JSON booleans come from Data API pushes and numeric flags from DCI.
+        # Guard casts in CASE so malformed rows cannot abort the SQL transaction.
+        rhs = p.rhs
+        if variable.value_type == "boolean" and isinstance(rhs, bool | int) and rhs in (0, 1):
+            value = SQL(
+                "CASE WHEN raw IN ('true'::jsonb, '1'::jsonb) THEN 1 "
+                "WHEN raw IN ('false'::jsonb, '0'::jsonb) THEN 0 END"
+            )
+            rhs = int(rhs)
+        elif variable.value_type in ("number", "money") and isinstance(rhs, int | float):
+            value = SQL("CASE WHEN jsonb_typeof(raw) = 'number' THEN raw::numeric END")
+            if isinstance(rhs, bool):
+                rhs = int(rhs)
+        elif variable.value_type == "string" and isinstance(rhs, str):
+            value = SQL("CASE WHEN jsonb_typeof(raw) = 'string' THEN raw #>> '{}' END")
+        else:
+            raise CELExternalDataError(
+                self.env._(
+                    "Unsupported comparison for %s. Compare a Boolean, number or text value of the same type.",
+                    variable.cel_accessor,
+                ),
+                code="unsupported_external_metric",
+            )
+
+        cache = self.env["spp.data.value"]
+        cache.flush_model()
+        rows = SQL(
+            "SELECT subject_id, %s AS answer FROM ("
+            "SELECT subject_id, COALESCE(value_json -> 'value', value_json) AS raw FROM spp_data_value "
+            "WHERE company_id = %s AND variable_name = %s AND subject_model = %s AND period_key = %s "
+            "AND provider = %s AND params_hash = %s AND error_code IS NULL "
+            "AND (expires_at IS NULL OR expires_at > NOW())) AS cached",
+            value,
+            self.env.company.id,
+            variable.cel_accessor,
+            model,
+            period_key,
+            provider.code,
+            cache._hash_params(p.params) if p.params else "",
+        )
+        covered = SQL("(SELECT subject_id FROM (%s) AS answers WHERE answer IS NOT NULL)", rows)
+        missing = self._and_domains(base_domain, [("id", "not in", covered)])
+        if self.env[model].search_count(missing, limit=1):
+            raise CELExternalDataError(
+                self.env._(
+                    "External data for %s is incomplete or expired. Refresh the selected records before retrying.",
+                    variable.cel_accessor,
+                )
+            )
+        op = {"==": SQL("="), "!=": SQL("!="), ">": SQL(">"), ">=": SQL(">="), "<": SQL("<"), "<=": SQL("<=")}
+        matches = SQL("(SELECT subject_id FROM (%s) AS answers WHERE answer %s %s)", rows, op[p.op], rhs)
+        return [("id", "in", matches)]
 
     def _metric_registry_info(self, metric: str) -> tuple[str, str]:
         # Check metrics availability
@@ -1558,6 +1657,7 @@ class CelExecutor(models.AbstractModel):
         """
         # Check metrics availability
         self._check_metrics_available(p.metric)
+        self._linked_external_variable(p.metric, aggregate=True)
 
         # Flush any pending invalidations to ensure cache consistency
         if "spp.indicator.invalidation.buffer" in self.env:

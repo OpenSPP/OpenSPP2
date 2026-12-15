@@ -14,6 +14,7 @@ comparison SQL expects.
 
 from unittest.mock import patch
 
+from odoo.exceptions import AccessError
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.spp_dci.schemas.constants import RegistryType
@@ -62,6 +63,19 @@ class TestDCICelEndToEnd(TransactionCase):
         """Guard: the seeded variable uses the r.dci.<registry>.<metric> accessor."""
         self.assertEqual(self.var.cel_accessor, "r.dci.crvs.is_alive")
 
+    def test_other_company_provider_cannot_fetch_or_cache(self):
+        self.provider.company_id = self.env["res.company"].create({"name": "Other CRVS Company"})
+        fetcher = self.env["spp.dci.cel.fetcher"]
+        with patch(CHECK_DEATH, return_value=False) as check_death:
+            with self.assertRaises(AccessError):
+                fetcher.fetch_values(self.var, [self.alive.id])
+            with self.assertRaises(AccessError):
+                fetcher.sync_for_partners([self.alive.id], variables=self.var)
+            check_death.assert_not_called()
+        with self.assertRaises(AccessError):
+            self.CacheMgr._cache_computed_values(self.var, {self.alive.id: True}, "current")
+        self.assertNotIn(self.var, fetcher._dci_backed_variables())
+
     def test_fetch_caches_under_accessor_key(self):
         """precompute must write spp.data.value keyed by cel_accessor (not name)."""
         with patch(CHECK_DEATH, return_value=False):
@@ -71,6 +85,8 @@ class TestDCICelEndToEnd(TransactionCase):
             [("variable_name", "=", "r.dci.crvs.is_alive"), ("subject_id", "=", self.alive.id)]
         )
         self.assertTrue(cached, "value should be cached under the cel_accessor key")
+        self.assertEqual(cached.provider, self.provider.code)
+        self.assertFalse(cached.params_hash)
         # Booleans are stored as 1/0 so the metric comparison SQL can cast them.
         self.assertEqual(cached.value_json, {"value": 1})
         # Nothing cached under the variable name.
