@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<odoo>
+    <record id="view_demo_solmara_wizard_form" model="ir.ui.view">
+        <field name="name">spp.demo.solmara.wizard.form</field>
+        <field name="model">spp.demo.solmara.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Solmara Demo">
+                <p
+                >Use a fresh, disposable Solmara database. These actions create fictional registry records.</p>
+                <ol>
+                    <li
+                    >Load 8 households, 22 residents and the Child Support Grant.</li>
+                    <li
+                    >Return here to add the fifth Corgan and open the Draft membership.</li>
+                </ol>
+                <p
+                >Repeating a step opens the existing record. No eligibility decision, enrolment or payment occurs.</p>
+                <footer>
+                    <button
+                        name="action_baseline"
+                        string="January Household"
+                        type="object"
+                        class="btn-primary"
+                    />
+                    <button
+                        name="action_intake"
+                        string="March Intake"
+                        type="object"
+                        class="btn-secondary"
+                    />
+                    <button string="Cancel" special="cancel" class="btn-secondary" />
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_demo_solmara" model="ir.actions.act_window">
+        <field name="name">Solmara Demo</field>
+        <field name="res_model">spp.demo.solmara.wizard</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+        <field name="path">solmara-demo</field>
+    </record>
+    <menuitem
+        id="menu_demo_solmara"
+        name="Solmara Demo"
+        parent="spp_registry.spp_configuration_menu_root"
+        action="action_demo_solmara"
+        groups="base.group_system"
+        sequence="110"
+    />
+</odoo>
