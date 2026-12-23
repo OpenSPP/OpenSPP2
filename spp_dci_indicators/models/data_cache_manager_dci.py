@@ -27,6 +27,7 @@ class DataCacheManagerDCI(models.AbstractModel):
         readable by the compiled metric() subquery.
         """
         if computed and self._is_dci_backed_variable(variable) and variable.cache_strategy in ("ttl", "manual"):
+            provider = self.env["spp.dci.cel.fetcher"]._checked_dci_provider(variable)
             self.env["spp.data.value"].upsert_values(
                 [
                     {
@@ -39,6 +40,7 @@ class DataCacheManagerDCI(models.AbstractModel):
                         "value_json": {"value": int(value) if isinstance(value, bool) else value},
                         "value_type": variable.value_type or "boolean",
                         "source_type": "external",
+                        "provider": provider.code,
                         "ttl_seconds": variable.cache_ttl_seconds if variable.cache_strategy == "ttl" else None,
                     }
                     for subject_id, value in computed.items()

@@ -35,6 +35,15 @@ class DCICelFetcher(models.AbstractModel):
     _name = "spp.dci.cel.fetcher"
     _description = "DCI CEL Value Fetcher"
 
+    def _checked_dci_provider(self, variable):
+        """Provider codes identify cache entries only within the writing company."""
+        provider = variable.external_provider_id
+        if provider.is_dci_backed and (
+            not variable.active or not provider.active or provider.company_id != self.env.company
+        ):
+            raise AccessError(_("DCI sync requires an active variable and an active provider in the current company."))
+        return provider
+
     def fetch_values(self, variable, subject_ids):
         """Fetch DCI metric values for a variable across subjects.
 
@@ -45,7 +54,7 @@ class DCICelFetcher(models.AbstractModel):
         Returns:
             dict: {subject_id: value} for subjects a value could be fetched for.
         """
-        data_source = variable.external_provider_id.dci_data_source_id
+        data_source = self._checked_dci_provider(variable).dci_data_source_id
         if not data_source:
             return {}
 
@@ -90,6 +99,8 @@ class DCICelFetcher(models.AbstractModel):
                 ("source_type", "=", "external"),
                 ("cache_strategy", "in", ["ttl", "manual"]),
                 ("external_provider_id.is_dci_backed", "=", True),
+                ("external_provider_id.active", "=", True),
+                ("external_provider_id.company_id", "=", self.env.company.id),
             ]
         )
 
@@ -122,6 +133,8 @@ class DCICelFetcher(models.AbstractModel):
                 # Parameterized method: materialize one params-keyed row per argument.
                 total += self._materialize_method_variable(variable, partner_ids)
             else:
+                # Precompute catches exceptions, so reject out-of-scope explicit syncs here.
+                self._checked_dci_provider(variable)
                 result = mgr.precompute_variable(variable.name, partner_ids)
                 if isinstance(result, dict):
                     total += result.get("cached", 0)
@@ -131,7 +144,8 @@ class DCICelFetcher(models.AbstractModel):
         """Cache a parameterized method variable: one spp.data.value row per
         (subject, argument), keyed by params={'arg': <argument>}."""
         accessor = variable.cel_accessor
-        data_source = variable.external_provider_id.dci_data_source_id
+        provider = self._checked_dci_provider(variable)
+        data_source = provider.dci_data_source_id
         if not data_source:
             return 0
         value_type = DCI_METHOD_ACCESSORS[accessor]["value_type"]
@@ -158,6 +172,7 @@ class DCICelFetcher(models.AbstractModel):
                         "value_json": {"value": int(value) if isinstance(value, bool) else value},
                         "value_type": value_type,
                         "source_type": "external",
+                        "provider": provider.code,
                         "params": params,
                         "ttl_seconds": variable.cache_ttl_seconds or None,
                     }

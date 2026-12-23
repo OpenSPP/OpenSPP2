@@ -1,0 +1,3 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_discovery_wizard_manager,Discovery wizard manager,model_spp_cel_discovery_wizard,spp_cel_domain.group_cel_domain_manager,1,1,1,1
+access_discovery_service_manager,Discovery service manager,model_spp_cel_discovery_service,spp_cel_domain.group_cel_domain_manager,1,1,1,1
