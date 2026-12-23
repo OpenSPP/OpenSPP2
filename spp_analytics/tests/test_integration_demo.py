@@ -4,15 +4,19 @@ Integration tests using MIS Demo V2 data.
 
 These tests use the realistic demo data generator from spp_mis_demo_v2 to test
 aggregation service functionality with real-world data patterns including:
-- Hierarchical administrative areas (Philippines)
-- Realistic demographic distributions
+- Hierarchical administrative areas (Philippines: Region -> Province -> Municipality)
+- Realistic demographic distributions (gender, UNICEF/WHO age groups, registrant type)
 - Multiple programs with enrollments
 - GPS coordinates for spatial queries
 """
 
+import json
 import logging
+import time
 import unittest
 
+from odoo import Command
+from odoo.exceptions import ValidationError
 from odoo.tests.common import TransactionCase, tagged
 
 _logger = logging.getLogger(__name__)
@@ -26,121 +30,136 @@ class TestAggregationIntegrationDemo(TransactionCase):
     def setUpClass(cls):
         super().setUpClass()
 
-        # Check if spp_mis_demo_v2 is available
+        # Explicit module dependency guard for standalone spp_analytics test runs
         if "spp.mis.demo.generator" not in cls.env:
-            # Module not available - skip all tests in this class
             raise unittest.SkipTest("spp_mis_demo_v2 module not installed - integration tests skipped")
 
-        # Generate MIS demo data with controlled volume
-        # Use smaller volume for faster tests but enough for statistical significance
+        # Generate MIS demo data using current generator contract (PHL curated hierarchy + blueprints)
         _logger.info("Generating MIS demo data for integration tests...")
         cls.demo_wizard = cls.env["spp.mis.demo.generator"].create(
             {
                 "name": "Integration Test Demo",
                 "demo_mode": "testing",
+                "install_logic_packs": False,
+                "include_test_personas": False,
                 "create_demo_programs": True,
                 "enroll_demo_stories": True,
-                "generate_random_groups": True,
-                "random_groups_count": 50,  # Enough for multi-dimensional breakdowns
-                "members_per_group_min": 2,
-                "members_per_group_max": 6,
+                "create_story_payments": False,
                 "generate_volume": True,
-                "volume_enrollments": 30,
+                "create_cycles": False,
+                "cycles_per_program": 0,
+                "create_event_data": False,
+                "create_change_requests": False,
+                "create_fairness_analysis": False,
                 "load_geographic_data": True,
                 "country_code": "phl",
-                "create_cycles": True,
-                "cycles_per_program": 2,
-                "create_change_requests": False,  # Skip CRs for faster tests
-                "generate_grm_demo": False,  # Skip GRM for faster tests
-                "generate_case_demo": False,  # Skip cases for faster tests
-                "generate_claim169_demo": False,  # Skip QR credentials for faster tests
-                "generate_simulation_demo": False,  # Skip simulation for faster tests
+                "generate_grm_demo": False,
+                "generate_case_demo": False,
+                "generate_claim169_demo": False,
+                "generate_credentials_for_stories": False,
             }
         )
 
-        # Run demo generation
         cls.demo_wizard.action_generate()
         _logger.info("MIS demo data generation complete")
 
         # Get references to key models
         cls.service = cls.env["spp.analytics.service"]
         cls.scope_model = cls.env["spp.analytics.scope"]
+        cls.access_rule_model = cls.env["spp.analytics.access.rule"]
         cls.area_model = cls.env["spp.area"]
         cls.partner_model = cls.env["res.partner"]
         cls.dimension_model = cls.env["spp.demographic.dimension"]
 
-        # Get demo data references
+        # Scope loaded areas to Philippines demo data (PHL hierarchy: 0=region, 1=province, 2=municipality)
+        phl_prefix = "area_phl_"
+        phl_area_imd = (
+            cls.env["ir.model.data"]
+            .search(
+                [
+                    ("module", "=", "spp_demo"),
+                    ("model", "=", "spp.area"),
+                    ("name", "=like", f"{phl_prefix}%"),
+                ]
+            )
+            .filtered(lambda rec: rec.name.startswith(phl_prefix))
+        )
+        cls.phl_areas = cls.area_model.browse(phl_area_imd.mapped("res_id")).exists().sorted("id")
+        cls.region_areas = cls.phl_areas.filtered(lambda a: a.area_level == 0)
+        cls.province_areas = cls.phl_areas.filtered(lambda a: a.area_level == 1)
+        cls.municipality_areas = cls.phl_areas.filtered(lambda a: a.area_level == 2)
+
+        # Demo registrant references
         cls.all_registrants = cls.partner_model.search([("is_registrant", "=", True)])
-        cls.all_areas = cls.area_model.search([])
+        cls.all_individuals = cls.partner_model.search([("is_registrant", "=", True), ("is_group", "=", False)])
+        cls.all_groups = cls.partner_model.search([("is_registrant", "=", True), ("is_group", "=", True)])
 
-        # Get specific area levels (Philippines hierarchy)
-        cls.country_areas = cls.area_model.search([("level", "=", 0)])
-        cls.region_areas = cls.area_model.search([("level", "=", 1)])
-        cls.province_areas = cls.area_model.search([("level", "=", 2)])
-        cls.municipality_areas = cls.area_model.search([("level", "=", 3)])
-
-        # Get dimension records for testing
-        cls.dim_gender = cls.dimension_model.search([("name", "=", "gender")], limit=1)
-        cls.dim_disability = cls.dimension_model.search([("name", "=", "disability_status")], limit=1)
-        cls.dim_area = cls.dimension_model.search([("name", "=", "area")], limit=1)
-        cls.dim_age_group = cls.dimension_model.search([("name", "=", "age_group")], limit=1)
+        # Active built-in dimension records
+        cls.dim_gender = cls.dimension_model.get_by_name("gender")
+        cls.dim_area = cls.dimension_model.get_by_name("area")
+        cls.dim_age_group = cls.dimension_model.get_by_name("age_group")
+        cls.dim_registrant_type = cls.dimension_model.get_by_name("registrant_type")
 
         _logger.info(
-            "Test setup complete: %d registrants, %d areas (%d regions, %d provinces, %d municipalities)",
+            "Test setup complete: %d registrants (%d groups, %d individuals), %d PHL areas "
+            "(%d regions, %d provinces, %d municipalities)",
             len(cls.all_registrants),
-            len(cls.all_areas),
+            len(cls.all_groups),
+            len(cls.all_individuals),
+            len(cls.phl_areas),
             len(cls.region_areas),
             len(cls.province_areas),
             len(cls.municipality_areas),
         )
 
-    def test_area_based_aggregation_country_level(self):
-        """Test aggregation at country level with hierarchical rollup."""
-        if not self.country_areas:
-            self.skipTest("No country-level areas found in demo data")
+    def _create_user_access_rule(self, user, access_level="aggregate", minimum_k_anonymity=5, **extra):
+        vals = {
+            "name": f"Test Rule ({user.login}, {access_level}, k={minimum_k_anonymity})",
+            "user_id": user.id,
+            "access_level": access_level,
+            "minimum_k_anonymity": minimum_k_anonymity,
+        }
+        vals.update(extra)
+        return self.access_rule_model.create(vals)
 
-        country = self.country_areas[0]
-
-        # Create scope for entire country
-        scope = self.scope_model.create(
+    def _create_restricted_user(self, name, login, minimum_k_anonymity=5, access_level="aggregate", **rule_extra):
+        user = self.env["res.users"].create(
             {
-                "name": f"Test Country: {country.draft_name}",
-                "scope_type": "area",
-                "area_id": country.id,
-                "include_child_areas": True,
+                "name": name,
+                "login": login,
+                "email": f"{login}@example.com",
+                "group_ids": [Command.set([self.env.ref("base.group_user").id])],
             }
         )
-
-        # Compute aggregation
-        result = self.service.compute_aggregation(scope)
-
-        # Assertions
-        self.assertGreater(result["total_count"], 0, "Should have registrants in country")
-        self.assertEqual(result["access_level"], "individual", "Admin should have individual access")
-        self.assertIn("computed_at", result)
-        self.assertFalse(result["from_cache"], "First query should not be cached")
-
-        # Verify all registrants from demo are included
-        country_registrants = self.partner_model.search(
-            [
-                ("is_registrant", "=", True),
-                ("area_id", "child_of", country.id),
-            ]
+        self._create_user_access_rule(
+            user,
+            access_level=access_level,
+            minimum_k_anonymity=minimum_k_anonymity,
+            **rule_extra,
         )
-        self.assertEqual(
-            result["total_count"],
-            len(country_registrants),
-            "Country scope should include all descendant areas",
-        )
+        return user
+
+    def _find_populated_area(self, areas, include_children=True, min_count=1, max_count=None, individuals_only=False):
+        area_op = "child_of" if include_children else "="
+        for area in areas:
+            domain = [("is_registrant", "=", True), ("area_id", area_op, area.id)]
+            if individuals_only:
+                domain.append(("is_group", "=", False))
+            count = self.partner_model.search_count(domain)
+            if count >= min_count and (max_count is None or count <= max_count):
+                return area
+        return self.area_model.browse()
 
     def test_area_based_aggregation_region_level(self):
-        """Test aggregation at region level (first administrative division)."""
-        if not self.region_areas:
-            self.skipTest("No region-level areas found in demo data")
+        """Test aggregation at top-level PHL region (area_level=0) with hierarchical rollup."""
+        self.assertEqual(self.demo_wizard.state, "completed")
+        self.assertTrue(self.region_areas, "PHL demo data should load top-level regions (area_level=0)")
+        self.assertTrue(self.province_areas, "PHL demo data should load provinces (area_level=1)")
+        self.assertTrue(self.municipality_areas, "PHL demo data should load municipalities (area_level=2)")
 
-        region = self.region_areas[0]
+        region = self.env.ref("spp_demo.area_phl_ph13")
+        self.assertIn(region, self.region_areas)
 
-        # Create scope for single region
         scope = self.scope_model.create(
             {
                 "name": f"Test Region: {region.draft_name}",
@@ -150,177 +169,255 @@ class TestAggregationIntegrationDemo(TransactionCase):
             }
         )
 
-        # Compute aggregation
+        # Default access level without an explicit rule is aggregate-only
         result = self.service.compute_aggregation(scope)
 
-        # Assertions
-        self.assertGreater(result["total_count"], 0, "Should have registrants in region")
+        self.assertGreater(result["total_count"], 0, "Should have registrants in NCR region")
+        self.assertEqual(result["access_level"], "aggregate", "Default access level should be aggregate")
+        self.assertIn("computed_at", result)
+        self.assertFalse(result["from_cache"], "First query should not be cached")
 
-        # Verify count matches actual registrants in this region's hierarchy
         region_registrants = self.partner_model.search(
             [
                 ("is_registrant", "=", True),
                 ("area_id", "child_of", region.id),
             ]
         )
-        self.assertEqual(result["total_count"], len(region_registrants))
-
-    def test_multi_dimensional_breakdown_gender_x_area(self):
-        """Test 2D breakdown: gender × area."""
-        if not self.region_areas:
-            self.skipTest("No regions found in demo data")
-
-        # Pick a region with registrants
-        region = self.region_areas[0]
-
-        scope = self.scope_model.create(
-            {
-                "name": "Test 2D: Gender × Area",
-                "scope_type": "area",
-                "area_id": region.id,
-                "include_child_areas": True,
-            }
-        )
-
-        # Compute with 2D breakdown
-        result = self.service.compute_aggregation(
-            scope,
-            group_by=["gender", "area"],
-        )
-
-        # Assertions
-        self.assertIn("breakdown", result, "Should have breakdown cells")
-        self.assertGreater(len(result["breakdown"]), 0, "Should have breakdown cells")
-
-        # Check cell structure
-        first_cell_key = list(result["breakdown"].keys())[0]
-        first_cell = result["breakdown"][first_cell_key]
-        self.assertIn("count", first_cell)
-        self.assertIn("dimensions", first_cell)
-        self.assertEqual(len(first_cell["dimensions"]), 2, "Should have 2 dimensions")
-
-        # Verify total count matches sum of cells
-        total_from_cells = sum(cell["count"] for cell in result["breakdown"].values())
         self.assertEqual(
             result["total_count"],
-            total_from_cells,
-            "Total count should equal sum of breakdown cells",
+            len(region_registrants),
+            "Region scope should include all descendant areas",
         )
 
-    def test_multi_dimensional_breakdown_gender_x_disability_x_area(self):
-        """Test 3D breakdown: gender × disability × area (max dimensions)."""
-        if not self.province_areas:
-            self.skipTest("No provinces found in demo data")
+        # Explicit individual access rule elevates access_level to individual
+        self._create_user_access_rule(self.env.user, access_level="individual", minimum_k_anonymity=1)
+        result_individual = self.service.compute_aggregation(scope, use_cache=False)
+        self.assertEqual(result_individual["access_level"], "individual")
+        self.assertEqual(result_individual["total_count"], len(region_registrants))
 
-        # Pick a province with registrants
-        province = self.province_areas[0]
+    def test_area_based_aggregation_province_level(self):
+        """Test aggregation at province level (area_level=1) rolling up child municipalities."""
+        self.assertTrue(self.province_areas, "PHL demo data should load provinces")
+        province = self.env.ref("spp_demo.area_phl_ph04034")  # Laguna
+        self.assertIn(province, self.province_areas)
 
         scope = self.scope_model.create(
             {
-                "name": "Test 3D: Gender × Disability × Area",
+                "name": f"Test Province: {province.draft_name}",
                 "scope_type": "area",
                 "area_id": province.id,
                 "include_child_areas": True,
             }
         )
 
-        # Compute with 3D breakdown (max allowed dimensions)
-        result = self.service.compute_aggregation(
-            scope,
-            group_by=["gender", "disability_status", "area"],
+        result = self.service.compute_aggregation(scope)
+        self.assertGreater(result["total_count"], 0, "Should have registrants in Laguna province")
+
+        province_registrants = self.partner_model.search(
+            [
+                ("is_registrant", "=", True),
+                ("area_id", "child_of", province.id),
+            ]
         )
+        self.assertEqual(result["total_count"], len(province_registrants))
 
-        # Assertions
-        self.assertIn("breakdown", result)
-        self.assertGreater(len(result["breakdown"]), 0)
+        # Parent region count must be at least the child province count
+        parent_region = province.parent_id
+        self.assertTrue(parent_region, "Province should have a parent region")
+        region_result = self.service.compute_for_area(parent_region.id, include_children=True)
+        self.assertGreaterEqual(region_result["total_count"], result["total_count"])
 
-        # Check cell structure has 3 dimensions
-        first_cell = list(result["breakdown"].values())[0]
-        self.assertEqual(len(first_cell["dimensions"]), 3)
+    def test_multi_dimensional_breakdown_gender_x_area(self):
+        """Test 2D breakdown: gender x area with group-to-individual expansion."""
+        self.assertTrue(self.dim_gender, "Built-in gender dimension should be active")
+        self.assertTrue(self.dim_area, "Built-in area dimension should be active")
 
-        # Verify dimension order matches request
-        dim_names = [d["name"] for d in first_cell["dimensions"]]
-        self.assertEqual(dim_names, ["gender", "disability_status", "area"])
-
-    def test_k_anonymity_suppression_with_realistic_data(self):
-        """Test k-anonymity suppression with real demographic distributions."""
-        # Create a restricted user with aggregate-only access
-        restricted_user = self.env["res.users"].create(
-            {
-                "name": "Test Researcher",
-                "login": "test_researcher",
-                "group_ids": [(6, 0, [self.ref("base.group_user")])],
-            }
-        )
-
-        # Create access rule for aggregate-only access with k=5
-        self.env["spp.analytics.access.rule"].create(
-            {
-                "name": "Researcher Aggregate Access",
-                "access_level": "aggregate",
-                "k_threshold": 5,
-                "group_id": self.ref("base.group_user"),
-            }
-        )
-
-        # Pick a small area that likely has cells with count < 5
-        if self.municipality_areas:
-            small_area = self.municipality_areas[0]
-        elif self.province_areas:
-            small_area = self.province_areas[0]
-        else:
-            self.skipTest("No suitable areas for k-anonymity testing")
+        self._create_user_access_rule(self.env.user, access_level="individual", minimum_k_anonymity=1)
+        region = self.env.ref("spp_demo.area_phl_ph13")
 
         scope = self.scope_model.create(
             {
-                "name": "Test K-Anonymity",
+                "name": "Test 2D: Gender x Area",
                 "scope_type": "area",
-                "area_id": small_area.id,
-                "include_child_areas": False,  # Don't include children for smaller cells
+                "area_id": region.id,
+                "include_child_areas": True,
             }
         )
 
-        # Compute with 2D breakdown as restricted user
-        result = self.service.with_user(restricted_user).compute_aggregation(
+        result = self.service.compute_aggregation(
             scope,
-            group_by=["gender", "disability_status"],
+            group_by=["gender", "area"],
         )
 
-        # Assertions
-        self.assertEqual(result["access_level"], "aggregate")
+        self.assertIn("breakdown", result, "Should have breakdown cells")
+        self.assertGreater(len(result["breakdown"]), 0, "Should have breakdown cells")
 
-        # Check that small cells are suppressed
+        for cell_key, cell in result["breakdown"].items():
+            self.assertEqual(len(cell_key.split("|")), 2, "2D breakdown key should have 2 parts")
+            self.assertIsInstance(cell["count"], int)
+            self.assertGreater(cell["count"], 0)
+            self.assertIn("labels", cell)
+            self.assertEqual(list(cell["labels"].keys()), ["gender", "area"])
+            self.assertIn("value", cell["labels"]["gender"])
+            self.assertIn("display", cell["labels"]["gender"])
+            self.assertIn("value", cell["labels"]["area"])
+            self.assertIn("display", cell["labels"]["area"])
+            self.assertNotEqual(
+                cell["labels"]["area"]["value"],
+                "unknown",
+                "Expanded individual members should inherit area_id from their household",
+            )
+
+        # gender applies_to='individuals', so groups expand to unique individual members
+        expected_individuals = self.partner_model.search(
+            [
+                ("is_registrant", "=", True),
+                ("is_group", "=", False),
+                ("area_id", "child_of", region.id),
+            ]
+        )
+        total_from_cells = sum(cell["count"] for cell in result["breakdown"].values())
+        self.assertEqual(
+            total_from_cells,
+            len(expected_individuals),
+            "Individual-scoped breakdown should match unique individual count in region",
+        )
+        self.assertLess(
+            total_from_cells,
+            result["total_count"],
+            "Scope total_count includes household groups in addition to individuals",
+        )
+
+    def test_multi_dimensional_breakdown_three_dimensions(self):
+        """Test 3D breakdown (max dimensions): gender x age_group x area, plus dimension guards."""
+        self.assertTrue(self.dim_gender, "Built-in gender dimension should be active")
+        self.assertTrue(self.dim_age_group, "Built-in age_group dimension should be active")
+        self.assertTrue(self.dim_area, "Built-in area dimension should be active")
+
+        self._create_user_access_rule(self.env.user, access_level="individual", minimum_k_anonymity=1)
+        province = self.env.ref("spp_demo.area_phl_ph04034")  # Laguna
+
+        scope = self.scope_model.create(
+            {
+                "name": "Test 3D: Gender x Age Group x Area",
+                "scope_type": "area",
+                "area_id": province.id,
+                "include_child_areas": True,
+            }
+        )
+
+        result = self.service.compute_aggregation(
+            scope,
+            group_by=["gender", "age_group", "area"],
+        )
+
+        self.assertIn("breakdown", result)
+        self.assertGreater(len(result["breakdown"]), 0)
+
+        for cell_key, cell in result["breakdown"].items():
+            self.assertEqual(len(cell_key.split("|")), 3)
+            self.assertEqual(list(cell["labels"].keys()), ["gender", "age_group", "area"])
+            self.assertIsInstance(cell["count"], int)
+
+        expected_individuals = self.partner_model.search(
+            [
+                ("is_registrant", "=", True),
+                ("is_group", "=", False),
+                ("area_id", "child_of", province.id),
+            ]
+        )
+        self.assertEqual(
+            sum(cell["count"] for cell in result["breakdown"].values()),
+            len(expected_individuals),
+        )
+
+        # More than MAX_GROUP_BY_DIMENSIONS (3) must be rejected
+        with self.assertRaises(ValidationError):
+            self.service.compute_aggregation(
+                scope,
+                group_by=["gender", "age_group", "area", "registrant_type"],
+            )
+
+        # Inactive disability_status dimension must be rejected by default
+        self.assertFalse(self.dimension_model.get_by_name("disability_status"))
+        with self.assertRaises(ValidationError):
+            self.service.compute_aggregation(scope, group_by=["disability_status"])
+
+    def test_k_anonymity_suppression_with_realistic_data(self):
+        """Test k-anonymity suppression with real demographic distributions."""
+        restricted_user = self._create_restricted_user(
+            "Test Researcher",
+            "test_analytics_researcher",
+            minimum_k_anonymity=5,
+            access_level="aggregate",
+        )
+
+        # Pick a populated municipality where gender x age_group produces small (<5) cells
+        small_area = self._find_populated_area(
+            self.municipality_areas,
+            include_children=False,
+            min_count=4,
+            max_count=14,
+            individuals_only=True,
+        )
+        if not small_area:
+            small_area = self._find_populated_area(
+                self.municipality_areas,
+                include_children=False,
+                min_count=1,
+                max_count=20,
+                individuals_only=True,
+            )
+        self.assertTrue(small_area, "Demo data should have a small populated PHL municipality for k-anonymity testing")
+
+        scope = self.scope_model.create(
+            {
+                "name": f"Test K-Anonymity: {small_area.draft_name}",
+                "scope_type": "area",
+                "area_id": small_area.id,
+                "include_child_areas": False,
+            }
+        )
+
+        result = self.service.with_user(restricted_user).compute_aggregation(
+            scope,
+            group_by=["gender", "age_group"],
+        )
+
+        self.assertEqual(result["access_level"], "aggregate")
+        self.assertNotIn("registrant_ids", result)
+        self.assertNotIn("partner_ids", result)
+        self.assertGreater(len(result["breakdown"]), 0)
+
         suppressed_cells = 0
         visible_cells = 0
         for cell in result["breakdown"].values():
             if cell.get("suppressed"):
                 suppressed_cells += 1
-                # Suppressed cells should not expose count
-                self.assertNotIn("count", cell)
+                self.assertEqual(cell["count"], "<5", "Suppressed cell count must be masked as '<5'")
+                self.assertEqual(cell["statistics"], {})
+                self.assertIn("original_key", cell)
             else:
                 visible_cells += 1
-                # Visible cells must meet k-threshold
+                self.assertIsInstance(cell["count"], int)
                 self.assertGreaterEqual(cell["count"], 5)
 
         _logger.info(
-            "K-anonymity test: %d visible cells, %d suppressed cells",
+            "K-anonymity test (%s): %d visible cells, %d suppressed cells",
+            small_area.draft_name,
             visible_cells,
             suppressed_cells,
         )
 
-        # Should have some suppression with realistic data
         self.assertGreater(
             suppressed_cells,
             0,
-            "Should have suppressed some small cells with k=5",
+            "Should have suppressed small cells with minimum_k_anonymity=5",
         )
 
     def test_cache_behavior_repeated_queries(self):
-        """Test that repeated queries use cache correctly."""
-        if not self.region_areas:
-            self.skipTest("No regions found for cache testing")
-
-        region = self.region_areas[0]
+        """Test that repeated queries use cache and action_refresh_cache invalidates it."""
+        region = self.env.ref("spp_demo.area_phl_ph13")
 
         scope = self.scope_model.create(
             {
@@ -348,12 +445,15 @@ class TestAggregationIntegrationDemo(TransactionCase):
         self.assertNotEqual(result3["computed_at"], computed_at_1)
         self.assertEqual(result3["total_count"], result1["total_count"])
 
+        # Explicit cache invalidation forces recomputation on next cached query
+        scope.action_refresh_cache()
+        result4 = self.service.compute_aggregation(scope)
+        self.assertFalse(result4["from_cache"])
+        self.assertEqual(result4["total_count"], result1["total_count"])
+
     def test_cache_invalidation_different_breakdowns(self):
         """Test that cache properly differentiates breakdown dimensions."""
-        if not self.region_areas:
-            self.skipTest("No regions found for cache testing")
-
-        region = self.region_areas[0]
+        region = self.env.ref("spp_demo.area_phl_ph13")
 
         scope = self.scope_model.create(
             {
@@ -368,35 +468,26 @@ class TestAggregationIntegrationDemo(TransactionCase):
         result1 = self.service.compute_aggregation(scope, group_by=["gender"])
         self.assertFalse(result1["from_cache"])
 
-        # Query with disability breakdown - should NOT use cache
-        result2 = self.service.compute_aggregation(scope, group_by=["disability_status"])
+        # Query with age_group breakdown - should NOT hit gender cache
+        result2 = self.service.compute_aggregation(scope, group_by=["age_group"])
         self.assertFalse(result2["from_cache"])
 
-        # Repeat gender query - SHOULD use cache
+        # Repeat gender query - SHOULD hit cache
         result3 = self.service.compute_aggregation(scope, group_by=["gender"])
         self.assertTrue(result3["from_cache"])
 
     def test_performance_larger_dataset(self):
-        """Test performance with larger dataset (all demo registrants)."""
-        # Use entire country for maximum dataset
-        if self.country_areas:
-            area = self.country_areas[0]
-        elif self.all_areas:
-            area = self.all_areas[0]
-        else:
-            self.skipTest("No areas available for performance testing")
+        """Test performance with larger PHL regional dataset (Calabarzon)."""
+        region = self.env.ref("spp_demo.area_phl_ph04")  # Region IV-A (Calabarzon)
 
         scope = self.scope_model.create(
             {
                 "name": "Test Performance - Large Dataset",
                 "scope_type": "area",
-                "area_id": area.id,
+                "area_id": region.id,
                 "include_child_areas": True,
             }
         )
-
-        # Test aggregation with 2D breakdown
-        import time
 
         start = time.time()
         result = self.service.compute_aggregation(
@@ -411,141 +502,175 @@ class TestAggregationIntegrationDemo(TransactionCase):
             duration,
         )
 
-        # Assertions
         self.assertGreater(result["total_count"], 50, "Should have substantial dataset")
         self.assertLess(duration, 10.0, "Should complete within 10 seconds")
         self.assertIn("breakdown", result)
+        self.assertGreater(len(result["breakdown"]), 0)
 
     def test_privacy_differencing_attack_prevention(self):
         """Test that differencing attacks are prevented through complementary suppression."""
-        # Create restricted user
-        restricted_user = self.env["res.users"].create(
+        restricted_user = self._create_restricted_user(
+            "Test Attacker",
+            "test_analytics_attacker",
+            minimum_k_anonymity=10,
+            access_level="aggregate",
+        )
+
+        # Build a realistic scope from demo individuals where one gender is below k=10 (3)
+        # and the sibling gender is above k=10 (12), creating a classic differencing vector.
+        males = self.all_individuals.filtered(lambda p: p.gender_id.code == "1")[:12]
+        females = self.all_individuals.filtered(lambda p: p.gender_id.code == "2")[:3]
+        self.assertEqual(len(males), 12, "Demo data should provide at least 12 male individuals")
+        self.assertEqual(len(females), 3, "Demo data should provide at least 3 female individuals")
+
+        sample_registrants = males | females
+        scope = self.scope_model.create(
             {
-                "name": "Test Attacker",
-                "login": "test_attacker",
-                "group_ids": [(6, 0, [self.ref("base.group_user")])],
+                "name": "Privacy Test - Differencing Attack",
+                "scope_type": "explicit",
+                "explicit_partner_ids": [Command.set(sample_registrants.ids)],
             }
         )
 
-        # Create strict access rule with k=10
-        self.env["spp.analytics.access.rule"].create(
-            {
-                "name": "Strict Aggregate Access",
-                "access_level": "aggregate",
-                "k_threshold": 10,
-                "group_id": self.ref("base.group_user"),
-            }
-        )
-
-        if not self.province_areas:
-            self.skipTest("No provinces available for privacy testing")
-
-        province = self.province_areas[0]
-
-        # Attacker tries to isolate small groups by complementary queries
-        scope_all = self.scope_model.create(
-            {
-                "name": "Privacy Test - All",
-                "scope_type": "area",
-                "area_id": province.id,
-                "include_child_areas": True,
-            }
-        )
-
-        # Query 1: All registrants by gender
-        result_all = self.service.with_user(restricted_user).compute_aggregation(
-            scope_all,
+        result = self.service.with_user(restricted_user).compute_aggregation(
+            scope,
             group_by=["gender"],
         )
 
-        # Count suppressed cells
-        suppressed_count = sum(1 for cell in result_all["breakdown"].values() if cell.get("suppressed"))
+        self.assertEqual(result["access_level"], "aggregate")
+        self.assertEqual(result["total_count"], 15)
+        self.assertEqual(len(result["breakdown"]), 2)
 
-        # With complementary suppression, if one cell is suppressed,
-        # its complement should also be suppressed to prevent differencing
-        if suppressed_count > 0:
-            # If any cell is suppressed, there should be multiple suppressions
-            # (complementary suppression)
-            visible_count = sum(1 for cell in result_all["breakdown"].values() if not cell.get("suppressed"))
-
-            _logger.info(
-                "Privacy test: %d visible cells, %d suppressed cells",
-                visible_count,
-                suppressed_count,
-            )
-
-            # With 2 genders and small counts, if one is suppressed,
-            # the other should be too (complementary suppression)
-            if len(result_all["breakdown"]) == 2:
-                self.assertEqual(
-                    suppressed_count,
-                    2,
-                    "Both cells should be suppressed for complementary protection",
-                )
+        suppressed_count = sum(1 for cell in result["breakdown"].values() if cell.get("suppressed"))
+        self.assertEqual(
+            suppressed_count,
+            2,
+            "Both sibling cells must be suppressed to prevent differencing (15 - 12 = 3)",
+        )
+        for cell in result["breakdown"].values():
+            self.assertTrue(cell["suppressed"])
+            self.assertEqual(cell["count"], "<10")
 
     def test_spatial_aggregation_with_gps_coordinates(self):
-        """Test spatial aggregation using GPS coordinates from demo data."""
-        # Check if any registrants have GPS coordinates
+        """Test spatial scope contract and PostGIS coordinate aggregation with demo GPS data."""
+        self.assertIn("coordinates", self.partner_model._fields, "spp_registrant_gis should provide coordinates")
         registrants_with_gps = self.partner_model.search(
             [
                 ("is_registrant", "=", True),
-                ("geo_point", "!=", False),
+                ("coordinates", "!=", False),
             ]
         )
+        self.assertTrue(registrants_with_gps, "MIS demo generator should populate GPS coordinates on PHL registrants")
 
-        if not registrants_with_gps:
-            self.skipTest("No registrants with GPS coordinates in demo data")
+        # Prefer a registrant in Santa Rosa (Santos household area) for deterministic density
+        santa_rosa = self.env.ref("spp_demo.area_phl_ph0403428")
+        sample_registrant = registrants_with_gps.filtered(lambda r: r.area_id == santa_rosa)[:1]
+        if not sample_registrant:
+            sample_registrant = registrants_with_gps[0]
 
-        # Get GPS point from first registrant
-        sample_registrant = registrants_with_gps[0]
-        if not sample_registrant.geo_point:
-            self.skipTest("Sample registrant has no valid GPS point")
+        point = sample_registrant.coordinates
+        self.assertTrue(point and not point.is_empty)
+        self.assertEqual(point.geom_type, "Point")
+        lon, lat = point.x, point.y
+        self.assertAlmostEqual(sample_registrant.gis_longitude, lon, places=5)
+        self.assertAlmostEqual(sample_registrant.gis_latitude, lat, places=5)
 
-        # Create a polygon around the point (approximate 10km radius)
-        # Using WKT format for PostGIS
-        try:
-            from shapely.geometry import Point
-        except ImportError:
-            self.skipTest("shapely library not available for spatial tests")
+        # Build a valid GeoJSON polygon (~16km half-width) around the sample registrant
+        delta = 0.15
+        polygon_geojson = {
+            "type": "Polygon",
+            "coordinates": [
+                [
+                    [lon - delta, lat - delta],
+                    [lon + delta, lat - delta],
+                    [lon + delta, lat + delta],
+                    [lon - delta, lat + delta],
+                    [lon - delta, lat - delta],
+                ]
+            ],
+        }
 
-        # Parse geo_point (format: "POINT(lon lat)")
-        point_wkt = sample_registrant.geo_point
-        lon, lat = (float(x) for x in point_wkt.replace("POINT(", "").replace(")", "").split())
-
-        # Create approximate 10km buffer (0.1 degrees ~= 11km at equator)
-        center = Point(lon, lat)
-        buffer_geom = center.buffer(0.1)
-        polygon_wkt = buffer_geom.wkt
-
-        # Create spatial scope
+        # Verify spp.analytics.scope spatial_polygon contract (GeoJSON validation + no-cache)
         scope = self.scope_model.create(
             {
-                "name": "Test Spatial Aggregation",
-                "scope_type": "spatial",
-                "spatial_filter_geom": polygon_wkt,
+                "name": "Test Spatial Polygon Scope",
+                "scope_type": "spatial_polygon",
+                "geometry_geojson": json.dumps(polygon_geojson),
             }
         )
+        resolved_ids = self.env["spp.analytics.scope.resolver"].resolve(scope)
+        scope_result = self.service.compute_aggregation(scope)
+        self.assertFalse(scope_result["from_cache"], "Spatial polygon scopes must not be cached")
+        if self.env.get("spp.analytics.spatial.resolver"):
+            self.assertIn(sample_registrant.id, resolved_ids)
+            self.assertGreater(scope_result["total_count"], 0)
+        else:
+            self.assertEqual(resolved_ids, [])
+            self.assertEqual(scope_result["total_count"], 0)
 
-        # Compute aggregation
-        result = self.service.compute_aggregation(scope)
+        # Verify real end-to-end PostGIS coordinate spatial aggregation via GIS API service
+        # (spp_mis_demo_v2 depends on spp_api_v2_gis, which delegates statistics to spp.analytics.service
+        # and enforces the GIS publication allowlist on spp.indicator.is_published_gis)
+        from odoo.addons.spp_api_v2_gis.services.spatial_query_service import SpatialQueryService
 
-        # Assertions
-        self.assertGreater(result["total_count"], 0, "Should find registrants in spatial scope")
+        published_indicator = self.env.ref("spp_mis_demo_v2.stat_total_households")
+        self.assertEqual(published_indicator.name, "total_households")
+        self.assertTrue(published_indicator.is_published_gis)
 
-        # Verify sample registrant is included
-        scope_registrant_ids = self.env["spp.analytics.scope.resolver"].resolve_scope(scope)
-        self.assertIn(
-            sample_registrant.id,
-            scope_registrant_ids,
-            "Sample registrant should be within spatial scope",
+        spatial_service = SpatialQueryService(self.env)
+        spatial_result = spatial_service.query_statistics(
+            polygon_geojson,
+            variables=[published_indicator.name],
         )
 
-    def test_breakdown_with_area_hierarchy(self):
-        """Test breakdown by area shows proper hierarchy levels."""
-        if not self.region_areas:
-            self.skipTest("No regions found for hierarchy testing")
+        self.assertEqual(
+            spatial_result["query_method"],
+            "coordinates",
+            "Spatial query should resolve directly via PostGIS ST_Intersects on res.partner.coordinates",
+        )
+        self.assertFalse(spatial_result["count_suppressed"])
+        self.assertGreater(spatial_result["total_count"], 0, "Should find registrants inside polygon")
+        self.assertIn(
+            sample_registrant.id,
+            spatial_result["registrant_ids"],
+            "Sample registrant should be within spatial polygon",
+        )
+        self.assertEqual(spatial_result["access_level"], "aggregate")
+        self.assertFalse(spatial_result["from_cache"])
+        self.assertTrue(spatial_result["computed_at"])
 
-        region = self.region_areas[0]
+        expected_households = self.partner_model.search_count(
+            [
+                ("id", "in", spatial_result["registrant_ids"]),
+                ("is_registrant", "=", True),
+                ("is_group", "=", True),
+            ]
+        )
+        self.assertGreater(expected_households, 0, "Polygon around Santa Rosa should include household groups")
+        self.assertEqual(
+            spatial_result["statistics"].get("total_households"),
+            expected_households,
+            "GIS-published total_households indicator should match household count in polygon",
+        )
+        grouped_entry = spatial_result["statistics"]["_grouped"]["demographics"]["total_households"]
+        self.assertEqual(grouped_entry["value"], expected_households)
+        self.assertEqual(grouped_entry["format"], "count")
+        self.assertEqual(grouped_entry["label"], published_indicator.label)
+        self.assertFalse(grouped_entry["suppressed"])
+
+        # Unpublished variable names (such as built-in 'count') are dropped by the GIS allowlist
+        unpublished_result = spatial_service.query_statistics(polygon_geojson, variables=["count"])
+        self.assertEqual(unpublished_result["query_method"], "coordinates")
+        self.assertFalse(unpublished_result["count_suppressed"])
+        self.assertEqual(unpublished_result["total_count"], spatial_result["total_count"])
+        self.assertEqual(unpublished_result["statistics"], {})
+        self.assertIsNone(unpublished_result["access_level"])
+        self.assertIsNone(unpublished_result["computed_at"])
+
+    def test_breakdown_with_area_hierarchy(self):
+        """Test breakdown by area shows proper PHL hierarchy codes and descendant membership."""
+        self._create_user_access_rule(self.env.user, access_level="individual", minimum_k_anonymity=1)
+        region = self.env.ref("spp_demo.area_phl_ph13")
 
         scope = self.scope_model.create(
             {
@@ -556,38 +681,39 @@ class TestAggregationIntegrationDemo(TransactionCase):
             }
         )
 
-        # Break down by area only
         result = self.service.compute_aggregation(scope, group_by=["area"])
-
-        # Assertions
         self.assertIn("breakdown", result)
+        self.assertGreater(len(result["breakdown"]), 0)
 
-        # Each cell should have area dimension with proper metadata
-        area_ids_in_breakdown = set()
-        for cell in result["breakdown"].values():
-            area_dim = next(d for d in cell["dimensions"] if d["name"] == "area")
-            self.assertIn("value", area_dim)
-            self.assertIn("label", area_dim)
+        area_codes_in_breakdown = set()
+        for cell_key, cell in result["breakdown"].items():
+            area_meta = cell["labels"]["area"]
+            self.assertIn("value", area_meta)
+            self.assertIn("display", area_meta)
+            self.assertEqual(area_meta["value"], cell_key)
+            self.assertNotEqual(area_meta["value"], "unknown", "All regional registrants should have an area_id")
+            area_codes_in_breakdown.add(area_meta["value"])
 
-            # Extract area ID from value
-            area_id = area_dim["value"]
-            if area_id:
-                area_ids_in_breakdown.add(int(area_id))
+        # area dimension applies_to='all' (no expansion), so cell counts reconcile with total_count
+        self.assertEqual(
+            sum(cell["count"] for cell in result["breakdown"].values()),
+            result["total_count"],
+        )
 
-        # All areas in breakdown should be descendants of region
-        for area_id in area_ids_in_breakdown:
-            area = self.area_model.browse(area_id)
+        # Every area code in the breakdown must be the region itself or a descendant via parent_path
+        matched_areas = self.area_model.search([("code", "in", list(area_codes_in_breakdown))])
+        self.assertEqual(len(matched_areas), len(area_codes_in_breakdown))
+        for area in matched_areas:
+            ancestor_ids = [part for part in (area.parent_path or "").split("/") if part]
             self.assertTrue(
-                area.id == region.id or region.id in area.parent_path_ids,
-                f"Area {area.draft_name} should be descendant of {region.draft_name}",
+                area.id == region.id or str(region.id) in ancestor_ids,
+                f"Area {area.draft_name} ({area.code}) should be descendant of {region.draft_name}",
             )
 
     def test_age_group_dimension_with_realistic_data(self):
-        """Test age group dimension with realistic birth dates from demo data."""
-        if not self.region_areas:
-            self.skipTest("No regions found")
-
-        region = self.region_areas[0]
+        """Test UNICEF/WHO age_group dimension with realistic birth dates from demo data."""
+        self.assertTrue(self.dim_age_group, "Built-in age_group dimension should be active")
+        region = self.env.ref("spp_demo.area_phl_ph13")
 
         scope = self.scope_model.create(
             {
@@ -598,195 +724,202 @@ class TestAggregationIntegrationDemo(TransactionCase):
             }
         )
 
-        # Break down by age group
         result = self.service.compute_aggregation(scope, group_by=["age_group"])
-
-        # Assertions
         self.assertIn("breakdown", result)
+        self.assertGreater(len(result["breakdown"]), 0)
 
-        # Should have multiple age groups
-        age_groups = set()
-        for cell in result["breakdown"].values():
-            age_dim = next(d for d in cell["dimensions"] if d["name"] == "age_group")
-            age_groups.add(age_dim["value"])
+        age_groups = set(result["breakdown"].keys())
+        for cell_key, cell in result["breakdown"].items():
+            if not cell.get("suppressed"):
+                self.assertEqual(cell["labels"]["age_group"]["value"], cell_key)
+                self.assertTrue(cell["labels"]["age_group"]["display"])
 
         _logger.info("Age groups found in demo data: %s", age_groups)
 
-        # Demo data should include varied ages
         self.assertGreaterEqual(
             len(age_groups),
-            2,
-            "Should have at least 2 age groups in realistic demo data",
+            3,
+            "Should have at least 3 UNICEF/WHO age groups in realistic demo data",
         )
-
-        # Expected age groups: child, adult, elderly, unknown
-        expected_groups = {"child", "adult", "elderly", "unknown"}
+        expected_groups = {"under_5", "child", "adolescent", "adult", "elderly", "unknown"}
         self.assertTrue(
             age_groups.issubset(expected_groups),
             f"Age groups {age_groups} should be subset of {expected_groups}",
         )
 
     def test_complementary_suppression_across_dimensions(self):
-        """Test complementary suppression works across multiple dimensions."""
-        # Create restricted user with k=8
-        restricted_user = self.env["res.users"].create(
-            {
-                "name": "Test Complement User",
-                "login": "test_complement",
-                "group_ids": [(6, 0, [self.ref("base.group_user")])],
-            }
+        """Test 2D complementary suppression protects both gender and age_group marginals."""
+        restricted_user = self._create_restricted_user(
+            "Test Complement User",
+            "test_analytics_complement",
+            minimum_k_anonymity=8,
+            access_level="aggregate",
         )
 
-        self.env["spp.analytics.access.rule"].create(
-            {
-                "name": "Complement Test Access",
-                "access_level": "aggregate",
-                "k_threshold": 8,
-                "group_id": self.ref("base.group_user"),
-            }
-        )
+        # Select real demo individuals forming a 2x2 table with one small cell (<8):
+        # 1|adult=10, 1|child=3 (primary), 2|adult=10, 2|child=10.
+        targets = {
+            ("1", "adult"): 10,
+            ("1", "child"): 3,
+            ("2", "adult"): 10,
+            ("2", "child"): 10,
+        }
+        buckets = {k: [] for k in targets}
+        for ind in self.all_individuals:
+            if all(len(buckets[k]) >= limit for k, limit in targets.items()):
+                break
+            key = (
+                self.dim_gender.evaluate_for_record(ind),
+                self.dim_age_group.evaluate_for_record(ind),
+            )
+            if key in buckets and len(buckets[key]) < targets[key]:
+                buckets[key].append(ind.id)
 
-        if not self.municipality_areas:
-            self.skipTest("No municipalities for complementary suppression testing")
+        for key, limit in targets.items():
+            self.assertEqual(
+                len(buckets[key]),
+                limit,
+                f"Demo data should provide {limit} individuals for cohort {key}",
+            )
 
-        # Pick smallest area to maximize chance of suppression
-        municipality = self.municipality_areas[0]
-
+        selected_ids = [pid for ids in buckets.values() for pid in ids]
         scope = self.scope_model.create(
             {
-                "name": "Test Complementary Suppression",
-                "scope_type": "area",
-                "area_id": municipality.id,
-                "include_child_areas": False,
+                "name": "Test 2D Complementary Suppression",
+                "scope_type": "explicit",
+                "explicit_partner_ids": [Command.set(selected_ids)],
             }
         )
 
-        # 2D breakdown with gender × disability
         result = self.service.with_user(restricted_user).compute_aggregation(
             scope,
-            group_by=["gender", "disability_status"],
+            group_by=["gender", "age_group"],
         )
 
-        # Analyze suppression pattern
-        cells_by_gender = {}
-        for _cell_key, cell in result["breakdown"].items():
-            gender_val = cell["dimensions"][0]["value"]
-            if gender_val not in cells_by_gender:
-                cells_by_gender[gender_val] = []
-            cells_by_gender[gender_val].append(cell)
+        self.assertEqual(result["access_level"], "aggregate")
+        breakdown = result["breakdown"]
+        self.assertEqual(set(breakdown.keys()), {"1|adult", "1|child", "2|adult", "2|child"})
 
-        # For each gender, if one disability status is suppressed,
-        # its complement should also be suppressed
-        for gender, cells in cells_by_gender.items():
-            suppressed = [c for c in cells if c.get("suppressed")]
-            visible = [c for c in cells if not c.get("suppressed")]
+        # Primary small cell (3 < 8) and both its gender and age_group siblings must be suppressed
+        for suppressed_key in ("1|child", "1|adult", "2|child"):
+            self.assertTrue(
+                breakdown[suppressed_key].get("suppressed"),
+                f"Cell {suppressed_key} must be suppressed for 2D complementary protection",
+            )
+            self.assertEqual(breakdown[suppressed_key]["count"], "<8")
 
-            if len(suppressed) > 0 and len(suppressed) < len(cells):
-                # Partial suppression detected - this could allow differencing
-                # Log warning but don't fail (depends on counts)
-                _logger.warning(
-                    "Partial suppression for gender %s: %d suppressed, %d visible",
-                    gender,
-                    len(suppressed),
-                    len(visible),
-                )
+        # Remaining large cell (10 >= 8) stays visible
+        self.assertFalse(breakdown["2|adult"].get("suppressed", False))
+        self.assertEqual(breakdown["2|adult"]["count"], 10)
 
     def test_explicit_scope_with_demo_registrants(self):
-        """Test explicit scope using specific demo story registrants."""
-        # Find demo story personas (if they exist)
+        """Test explicit scope using Santos demo story registrants."""
         story_registrants = self.partner_model.search(
             [
                 ("is_registrant", "=", True),
                 ("name", "ilike", "Santos"),
-            ],
-            limit=5,
+            ]
         )
+        self.assertTrue(story_registrants, "Santos demo story registrants should exist")
 
-        if not story_registrants:
-            # Use any registrants
-            story_registrants = self.all_registrants[:5]
-
-        if not story_registrants:
-            self.skipTest("No registrants available for explicit scope testing")
+        self._create_user_access_rule(self.env.user, access_level="individual", minimum_k_anonymity=1)
 
         scope = self.scope_model.create(
             {
                 "name": "Test Explicit Scope - Story Registrants",
                 "scope_type": "explicit",
-                "explicit_partner_ids": [(6, 0, story_registrants.ids)],
+                "explicit_partner_ids": [Command.set(story_registrants.ids)],
             }
         )
 
-        # Compute aggregation
         result = self.service.compute_aggregation(scope)
-
-        # Assertions
         self.assertEqual(result["total_count"], len(story_registrants))
 
-        # Test with breakdown
-        result_breakdown = self.service.compute_aggregation(
-            scope,
-            group_by=["gender"],
+        # applies_to='all' dimension (registrant_type) reconciles directly with total_count
+        result_by_type = self.service.compute_aggregation(scope, group_by=["registrant_type"])
+        self.assertIn("breakdown", result_by_type)
+        self.assertEqual(
+            sum(cell["count"] for cell in result_by_type["breakdown"].values()),
+            len(story_registrants),
         )
-        self.assertIn("breakdown", result_breakdown)
 
-        # Sum of cells should equal total
-        total_from_cells = sum(cell["count"] for cell in result_breakdown["breakdown"].values())
-        self.assertEqual(total_from_cells, len(story_registrants))
+        # applies_to='individuals' dimension (gender) expands groups to unique active members
+        expected_individuals = self.env["spp.metric.breakdown"]._expand_groups_to_members(story_registrants.ids)
+        result_by_gender = self.service.compute_aggregation(scope, group_by=["gender"])
+        self.assertIn("breakdown", result_by_gender)
+        self.assertEqual(
+            sum(cell["count"] for cell in result_by_gender["breakdown"].values()),
+            len(expected_individuals),
+        )
 
     def test_empty_scope_handling(self):
-        """Test handling of scope with no registrants."""
-        # Create scope with non-existent area or empty criteria
-        scope = self.scope_model.create(
+        """Test empty scope validation and zero-registrant aggregation results."""
+        # Persisted explicit scopes require at least one registrant
+        with self.assertRaises(ValidationError):
+            self.scope_model.create(
+                {
+                    "name": "Test Invalid Empty Explicit Scope",
+                    "scope_type": "explicit",
+                    "explicit_partner_ids": [Command.clear()],
+                }
+            )
+
+        # Empty area scope resolves to zero registrants
+        empty_area = self.area_model.create(
             {
-                "name": "Test Empty Scope",
-                "scope_type": "explicit",
-                "explicit_partner_ids": [(6, 0, [])],
+                "draft_name": "Empty Analytics Test Area",
+                "code": "EMPTY_ANALYTICS_TEST_AREA",
             }
         )
+        area_scope = self.scope_model.create(
+            {
+                "name": "Test Empty Area Scope",
+                "scope_type": "area",
+                "area_id": empty_area.id,
+                "include_child_areas": True,
+            }
+        )
+        result_no_breakdown = self.service.compute_aggregation(area_scope)
+        self.assertEqual(result_no_breakdown["total_count"], 0)
+        self.assertNotIn("breakdown", result_no_breakdown)
 
-        # Compute aggregation
-        result = self.service.compute_aggregation(scope)
+        result_with_breakdown = self.service.compute_aggregation(area_scope, group_by=["gender"])
+        self.assertEqual(result_with_breakdown["total_count"], 0)
+        self.assertEqual(result_with_breakdown["breakdown"], {})
 
-        # Assertions
-        self.assertEqual(result["total_count"], 0)
-        self.assertEqual(result["breakdown"], {})
+        # Inline empty explicit scope also resolves cleanly to zero
+        inline_result = self.service.compute_aggregation(
+            {"scope_type": "explicit", "explicit_partner_ids": []},
+            group_by=["gender"],
+        )
+        self.assertEqual(inline_result["total_count"], 0)
+        self.assertEqual(inline_result["breakdown"], {})
 
     def test_program_enrollment_correlation(self):
         """Test aggregation correlates with program enrollments from demo data."""
-        # Find registrants enrolled in programs
         enrolled_registrants = self.partner_model.search(
             [
                 ("is_registrant", "=", True),
                 ("program_membership_ids", "!=", False),
             ]
         )
+        self.assertTrue(enrolled_registrants, "MIS demo generator should enroll registrants in programs")
 
-        if not enrolled_registrants:
-            self.skipTest("No enrolled registrants in demo data")
-
-        # Create explicit scope with enrolled registrants
         scope = self.scope_model.create(
             {
                 "name": "Test Enrolled Registrants",
                 "scope_type": "explicit",
-                "explicit_partner_ids": [(6, 0, enrolled_registrants.ids)],
+                "explicit_partner_ids": [Command.set(enrolled_registrants.ids)],
             }
         )
 
-        # Compute aggregation
         result = self.service.compute_aggregation(scope)
-
-        # Assertions
         self.assertEqual(result["total_count"], len(enrolled_registrants))
 
-        # Test breakdown to verify data quality
         result_breakdown = self.service.compute_aggregation(
             scope,
             group_by=["gender", "age_group"],
         )
-
-        # Should have multiple cells with varied demographics
         self.assertGreater(
             len(result_breakdown["breakdown"]),
             1,

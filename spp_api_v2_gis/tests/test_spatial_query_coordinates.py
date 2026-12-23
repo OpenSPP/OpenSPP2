@@ -82,6 +82,21 @@ class TestQueryByCoordinates(TransactionCase):
         cls._set_coordinates(cls.individual_inside, 28.01, -2.01)
         cls._set_coordinates(cls.group_outside, 32.0, -5.0)
 
+        # Keep the matched population inside QUERY_POLYGON at or above the
+        # default k-anonymity threshold so end-to-end coordinate tests verify
+        # the unsuppressed "coordinates" query_method without changing group
+        # filter counts (all extra registrants are individuals).
+        k_threshold = cls.env["spp.metric.privacy"].DEFAULT_K_THRESHOLD
+        for idx in range(max(0, k_threshold - 2)):
+            extra = cls.env["res.partner"].create(
+                {
+                    "name": f"Coordinates Individual Inside Extra {idx}",
+                    "is_registrant": True,
+                    "is_group": False,
+                }
+            )
+            cls._set_coordinates(extra, 28.0 + 0.005 * (idx + 1), -2.0)
+
     @classmethod
     def _set_coordinates(cls, partner, longitude, latitude):
         """Write a point into the raw coordinates column."""
@@ -155,6 +170,7 @@ class TestQueryByCoordinates(TransactionCase):
             result = service.query_statistics(geometry=QUERY_POLYGON)
 
         self.assertEqual(result["query_method"], "coordinates")
+        self.assertFalse(result["count_suppressed"])
         self.assertIn(self.group_inside.id, result["registrant_ids"])
         self.assertIn(self.individual_inside.id, result["registrant_ids"])
         self.assertNotIn(self.group_outside.id, result["registrant_ids"])
@@ -170,11 +186,36 @@ class TestQueryByCoordinates(TransactionCase):
             )
 
         self.assertEqual(result["query_method"], "coordinates")
+        self.assertFalse(result["count_suppressed"])
         self.assertIn(self.group_inside.id, result["registrant_ids"])
         self.assertIn(self.individual_inside.id, result["registrant_ids"])
         self.assertNotIn(self.group_outside.id, result["registrant_ids"])
         self.assertEqual(result["relation"], "within")
         self.assertEqual(result["radius_km"], 10)
+
+    def test_coordinate_queries_suppress_below_k(self):
+        """Coordinate-path query_statistics and query_proximity canonicalize below k."""
+        service = self._get_service()
+
+        # Filtering to is_group=True matches only group_inside (1 < default k).
+        with declared_coordinates_field(self.env):
+            single = service.query_statistics(geometry=QUERY_POLYGON, filters={"is_group": True})
+            proximity = service.query_proximity(
+                reference_points=[{"longitude": 28.0, "latitude": -2.0}],
+                radius_km=10,
+                filters={"is_group": True},
+            )
+
+        for result in (single, proximity):
+            self.assertEqual(result["total_count"], 0)
+            self.assertTrue(result["count_suppressed"])
+            self.assertEqual(result["query_method"], "suppressed")
+            self.assertEqual(result["areas_matched"], 0)
+            self.assertEqual(result["statistics"], {})
+            self.assertIsNone(result["access_level"])
+            self.assertFalse(result["from_cache"])
+            self.assertIsNone(result["computed_at"])
+            self.assertEqual(result["registrant_ids"], [self.group_inside.id])
 
     def test_statistics_failure_propagates_instead_of_retrying_via_fallback(self):
         """A statistics failure after a successful coordinate query propagates.

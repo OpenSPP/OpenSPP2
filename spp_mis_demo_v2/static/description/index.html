@@ -369,7 +369,7 @@ ul.auto-toc {
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !! source digest: sha256:force_regen
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! -->
-<p><a class="reference external image-reference" href="https://odoo-community.org/page/development-status"><img alt="Production/Stable" src="https://img.shields.io/badge/maturity-Production%2FStable-green.png" /></a> <a class="reference external image-reference" href="http://www.gnu.org/licenses/lgpl-3.0-standalone.html"><img alt="License: LGPL-3" src="https://img.shields.io/badge/license-LGPL--3-blue.png" /></a> <a class="reference external image-reference" href="https://github.com/OpenSPP/OpenSPP2/tree/19.0/spp_mis_demo_v2"><img alt="OpenSPP/OpenSPP2" src="https://img.shields.io/badge/github-OpenSPP%2FOpenSPP2-lightgray.png?logo=github" /></a></p>
+<p><a class="reference external image-reference" href="https://odoo-community.org/page/development-status"><img alt="Alpha" src="https://img.shields.io/badge/maturity-Alpha-red.png" /></a> <a class="reference external image-reference" href="http://www.gnu.org/licenses/lgpl-3.0-standalone.html"><img alt="License: LGPL-3" src="https://img.shields.io/badge/license-LGPL--3-blue.png" /></a> <a class="reference external image-reference" href="https://github.com/OpenSPP/OpenSPP2/tree/19.0/spp_mis_demo_v2"><img alt="OpenSPP/OpenSPP2" src="https://img.shields.io/badge/github-OpenSPP%2FOpenSPP2-lightgray.png?logo=github" /></a></p>
 <p>Demo data generator for SP-MIS programs. Creates 7 social protection
 programs with CEL eligibility expressions, enrolls 8 demo personas with
 payment histories, and optionally generates ~730 deterministic
@@ -506,6 +506,23 @@ installation, volume data configuration)</li>
 </tr>
 </tbody>
 </table>
+<p>On databases installed without demo data, <tt class="docutils literal">post_init_hook</tt> (and the
+<tt class="docutils literal">19.0.2.1.6</tt> post-migration on <tt class="docutils literal"><span class="pre">-u</span> spp_mis_demo_v2</tt> upgrades from
+<tt class="docutils literal">19.0.2.1.5</tt> or earlier) archives the seven default-credential MIS
+demo users while leaving <tt class="docutils literal">base.user_admin</tt> and <tt class="docutils literal">spp_demo</tt> accounts
+untouched. Move any real staff off those built-in demo accounts before
+upgrading. On demo/evaluation databases (<tt class="docutils literal">module.demo</tt> enabled) they
+stay active. When <strong>Create Change Requests</strong>
+(<tt class="docutils literal">create_change_requests</tt>) is enabled, <tt class="docutils literal">action_generate()</tt> checks
+before writing any data that both <tt class="docutils literal">demo_cr_local_validator</tt>
+(<tt class="docutils literal">spp_mis_demo_v2.demo_user_cr_local_validator</tt>) and
+<tt class="docutils literal">demo_cr_hq_validator</tt> (<tt class="docutils literal">spp_mis_demo_v2.demo_user_cr_hq_validator</tt>)
+exist and are active, raising a <tt class="docutils literal">UserError</tt> otherwise with no admin
+fallback or implicit reactivation. On a non-production instance
+installed without demo data, activate those validator accounts under
+<strong>Settings &gt; Users</strong> on isolated demo systems only, or disable <strong>Create
+Change Requests</strong> (<tt class="docutils literal">create_change_requests=False</tt>) to generate the
+remaining MIS demo data.</p>
 </div>
 <div class="section" id="extension-points">
 <h1>Extension Points</h1>
@@ -520,6 +537,11 @@ installation, volume data configuration)</li>
 <h1>Dependencies</h1>
 <p><tt class="docutils literal">spp_starter_sp_mis</tt>, <tt class="docutils literal">spp_cr_types_advanced</tt>, <tt class="docutils literal">spp_demo</tt>,
 <tt class="docutils literal">spp_gis_report</tt>, <tt class="docutils literal">spp_claim_169</tt></p>
+<div class="admonition important">
+<p class="first admonition-title">Important</p>
+<p class="last">This is an alpha version, the data model and design can change at any time without warning.
+Only for development or testing purpose, do not use in production.</p>
+</div>
 <p><strong>Table of contents</strong></p>
 <div class="contents local topic" id="contents">
 <ul class="simple">
@@ -531,6 +553,39 @@ installation, volume data configuration)</li>
 </div>
 </div>
 <div class="section" id="section-1">
+<h1>19.0.2.1.6</h1>
+<ul class="simple">
+<li>fix(security): archive the seven default-credential MIS demo users
+(<tt class="docutils literal">demo_local_registrar</tt>, <tt class="docutils literal">demo_global_registrar</tt>,
+<tt class="docutils literal">demo_cr_local_validator</tt>, <tt class="docutils literal">demo_cr_hq_validator</tt>,
+<tt class="docutils literal">demo_program_manager</tt>, <tt class="docutils literal">demo_program_validator</tt>,
+<tt class="docutils literal">demo_cycle_approver</tt>) on a production install via
+<tt class="docutils literal">post_init_hook</tt> (composed with demo-variable activation), keeping
+them active only when demo data is enabled, and drop
+<tt class="docutils literal">Production/Stable</tt> (<tt class="docutils literal">development_status</tt> changed to <tt class="docutils literal">Alpha</tt>)
+because this is a demo-only bundle. Upgrade note: move any real staff
+off those built-in demo accounts before upgrading. The <tt class="docutils literal">19.0.2.1.6</tt>
+post-migration archives those same accounts on <tt class="docutils literal"><span class="pre">-u</span> spp_mis_demo_v2</tt>
+from <tt class="docutils literal">19.0.2.1.5</tt> or earlier (since <tt class="docutils literal">post_init_hook</tt> does not run
+on upgrade), is idempotent on repeated runs, leaves
+<tt class="docutils literal">base.user_admin</tt> and <tt class="docutils literal">spp_demo</tt> accounts untouched, and is a
+no-op when demo data is enabled. Non-demo change-request generation:
+when <tt class="docutils literal">create_change_requests</tt> is enabled, <tt class="docutils literal">action_generate()</tt>
+checks before any writes that both <tt class="docutils literal">demo_cr_local_validator</tt>
+(<tt class="docutils literal">spp_mis_demo_v2.demo_user_cr_local_validator</tt>) and
+<tt class="docutils literal">demo_cr_hq_validator</tt>
+(<tt class="docutils literal">spp_mis_demo_v2.demo_user_cr_hq_validator</tt>) exist and are active,
+raising a translated <tt class="docutils literal">UserError</tt> otherwise without admin fallback or
+implicit reactivation. On isolated non-production demo instances,
+activate both validator accounts under Settings &gt; Users (or install
+with demo data enabled), or disable Create Change Requests
+(<tt class="docutils literal">create_change_requests=False</tt>) to generate the remaining MIS demo
+data.</li>
+<li>fix(mis_demo): correct demo municipality selection and household
+member areas for Philippine analytics.</li>
+</ul>
+</div>
+<div class="section" id="section-2">
 <h1>19.0.2.1.5</h1>
 <ul class="simple">
 <li>fix(mis_demo): the Add Newborn demo change request resolves its
@@ -546,7 +601,7 @@ definition now declares <tt class="docutils literal">birthdate_days_back</tt> an
 <tt class="docutils literal">fields.Date.context_today</tt> at build time.</li>
 </ul>
 </div>
-<div class="section" id="section-2">
+<div class="section" id="section-3">
 <h1>19.0.2.1.4</h1>
 <ul class="simple">
 <li>revert(mis_demo): the Add Member and Change Head of Household demo CRs
@@ -557,7 +612,7 @@ from the named new head, instead of the redesigned <tt class="docutils literal">
 per-member role lines.</li>
 </ul>
 </div>
-<div class="section" id="section-3">
+<div class="section" id="section-4">
 <h1>19.0.2.1.3</h1>
 <ul class="simple">
 <li>fix: PHL story registrants map to the curated PSGC p-code area
@@ -566,7 +621,7 @@ external IDs introduced by the re-landed spp_demo geodata
 dropping area assignments).</li>
 </ul>
 </div>
-<div class="section" id="section-4">
+<div class="section" id="section-5">
 <h1>19.0.2.1.2</h1>
 <ul class="simple">
 <li>fix: demo GIS reports use <tt class="docutils literal">dimension_ids</tt> + <tt class="docutils literal">member_expansion</tt>
@@ -575,7 +630,7 @@ from #295, credit &#64;kneckinator; required in lockstep with the
 spp_gis_report dimension change).</li>
 </ul>
 </div>
-<div class="section" id="section-5">
+<div class="section" id="section-6">
 <h1>19.0.2.1.1</h1>
 <ul class="simple">
 <li>feat(demo): adapt the change-request demo generator to the redesigned
@@ -583,7 +638,7 @@ CR flows — Add Member selects an existing individual (#871) and Change
 Head of Household uses per-member role lines (#873) (#242)</li>
 </ul>
 </div>
-<div class="section" id="section-6">
+<div class="section" id="section-7">
 <h1>19.0.2.1.0</h1>
 <ul class="simple">
 <li>feat(demo): seed country-appropriate CR document types (≥5 per country
@@ -592,7 +647,7 @@ demo generation, so a document type can be selected when attaching
 files to a change request without defining them manually (#1102)</li>
 </ul>
 </div>
-<div class="section" id="section-7">
+<div class="section" id="section-8">
 <h1>19.0.2.0.0</h1>
 <ul class="simple">
 <li>Initial migration to OpenSPP2</li>

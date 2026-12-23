@@ -43,21 +43,21 @@ class TestEntitlementManager(TransactionCase):
         cls._test_products = cls.env["product.product"].create(
             [_product_vals("Flour [TEST]"), _product_vals("Food [TEST]")]
         )
-        country = cls.env.ref("base.iq")
+        country = cls.env.ref("base.ph")
         cls.service_points = cls.env["spp.service.point"].create(
             [
                 {
-                    "name": "Correct Phone Number",
+                    "name": "Active Service Point [TEST]",
                     "country_id": country.id,
-                    "phone_no": "+9647001234567",
+                    "phone_no": "+639171234567",
                     "is_disabled": False,
                 },
                 {
-                    "name": "In-correct Phone Number",
+                    "name": "Disabled Service Point [TEST]",
                     "country_id": country.id,
-                    "phone_no": "+964700123456",
+                    "phone_no": "+639177654321",
                     "is_disabled": True,
-                    "disabled_reason": "Wrong phone number format!",
+                    "disabled_reason": "Temporarily closed for maintenance",
                 },
             ]
         )
@@ -145,6 +145,17 @@ class TestEntitlementManager(TransactionCase):
             }
         )
 
+    def test_00_service_point_fixtures(self):
+        active_sp = self.service_points.filtered(lambda sp: not sp.is_disabled)
+        disabled_sp = self.service_points.filtered(lambda sp: sp.is_disabled)
+        self.assertEqual(len(active_sp), 1, "Expected one active service point fixture.")
+        self.assertEqual(len(disabled_sp), 1, "Expected one disabled service point fixture.")
+        self.assertTrue(disabled_sp.disabled_reason, "Disabled service point should carry a disabled reason.")
+        # Access phone_sanitized explicitly so standalone runs exercise the same
+        # phone_parse path that spp_audit triggers on create() in full-stack runs.
+        for sp in self.service_points:
+            self.assertTrue(sp.phone_sanitized, f"Service point '{sp.name}' should sanitize its phone number.")
+
     def test_01_prepare_entitlements(self):
         with self.assertRaisesRegex(UserError, "no items entered for this"):
             self._inkind_entitlement_manager.prepare_entitlements(self.cycle, self.program.program_membership_ids)
@@ -168,11 +179,15 @@ class TestEntitlementManager(TransactionCase):
                 ],
             }
         )
-        before_entitlement_inkind = self.env["spp.entitlement.inkind"].search([])
+        before_entitlement_inkind = self.env["spp.entitlement.inkind"].search([("cycle_id", "=", self.cycle.id)])
         self.assertFalse(before_entitlement_inkind.ids, "Start without entitlement inkind!")
         self._inkind_entitlement_manager.prepare_entitlements(self.cycle, self.program.program_membership_ids)
-        after_entitlement_inkind = self.env["spp.entitlement.inkind"].search([])
-        self.assertTrue(bool(after_entitlement_inkind.ids), "Entitlement Inkind should be created!")
+        after_entitlement_inkind = self.env["spp.entitlement.inkind"].search([("cycle_id", "=", self.cycle.id)])
+        self.assertEqual(
+            len(after_entitlement_inkind),
+            4,
+            "Entitlement Inkind should be created for each beneficiary and item!",
+        )
 
     def test_02_set_pending_validation_entitlements(self):
         entitlement = self.create_entitlement_inkind()

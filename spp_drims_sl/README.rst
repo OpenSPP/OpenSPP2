@@ -142,6 +142,36 @@ access rules defined. All data records use ``noupdate="1"`` to prevent
 overwriting during module upgrades, except company configuration which
 uses ``noupdate="0"`` to allow updates.
 
+Before upgrading a non-demo database, staff using the built-in
+``spp_drims_sl`` accounts must move to individually assigned real
+accounts. Reassign active work and approvals, verify a separate active
+administrator account, and verify a real active national approver is
+configured on ``DRIMS: Large Value (3-Tier)`` /
+``National Approval (DMC)`` under **Approvals > Configuration > Approval
+Definitions**. Archiving identifies these built-in user records by XML
+ID (``spp_drims_sl.user_*``), so they are still archived even if renamed
+or given a new login or password. Do not reactivate built-in demo
+accounts in production.
+
+On databases installed without demo data, ``post_init_hook`` (and the
+``19.0.2.0.1`` post-migration on ``-u spp_drims_sl`` upgrades from
+pre-fix versions) archives all 14 default-credential demo users,
+including ``admin.dmc@drims.gov.lk``, while leaving unrelated users
+untouched. On demo/evaluation databases (``module.demo`` enabled) they
+stay active. The ``tier_large_national`` (``National Approval (DMC)``)
+seed in ``data/approval_config.xml`` is marked ``noupdate="1"`` (and
+existing ``ir_model_data`` rows are updated in the ``19.0.2.0.1``
+migration) so operator-configured national approvers and SLA settings
+survive upgrades and subsequent ``-u spp_drims_sl`` runs do not fail on
+the archived demo user. On production databases, archiving
+``approver.national@drims.gov.lk`` leaves
+``DRIMS: Large Value (3-Tier)`` / ``National Approval (DMC)`` with zero
+active approvers (and logs a warning) until an administrator appoints a
+real active national approver under **Approvals > Configuration >
+Approval Definitions**. To log in with the demo accounts on a
+non-production instance installed without demo data, reactivate them
+deliberately under **Settings > Users**.
+
 Dependencies
 ~~~~~~~~~~~~
 
@@ -158,6 +188,39 @@ Dependencies
 
 Changelog
 =========
+
+19.0.2.0.1
+~~~~~~~~~~
+
+- fix(security): archive the 14 default-credential DRIMS-SL demo users
+  (including ``admin.dmc@drims.gov.lk``, which holds
+  ``base.group_system``) on a production install via a self-contained
+  ``post_init_hook``, keeping them active only when demo data is
+  enabled. Also mark the seeded ``tier_large_national``
+  (``National Approval (DMC)``) record in ``data/approval_config.xml``
+  as ``noupdate="1"`` and flip existing ``ir_model_data`` rows to
+  ``noupdate = TRUE`` during the ``19.0.2.0.1`` migration
+  (``pre-migration.py`` and ``post-migration.py``) so subsequent
+  ``-u spp_drims_sl`` upgrades succeed on non-demo databases and
+  preserve operator-configured national approvers, custom SLA hours, and
+  removed demo assignments. Upgrade note: the ``19.0.2.0.1`` migration
+  archives those 14 demo accounts on ``-u spp_drims_sl`` from earlier
+  versions (since ``post_init_hook`` does not run on upgrade), is
+  idempotent on repeated runs, leaves unrelated users untouched, and is
+  a no-op for demo users when demo data is enabled. After archiving on a
+  non-demo database, ``DRIMS: Large Value (3-Tier)`` /
+  ``National Approval (DMC)`` (``spp_drims_sl.tier_large_national``) has
+  zero active approvers unless an administrator has already replaced the
+  demo user: no fallback user or group is granted, no tier is skipped,
+  and no demo account is reactivated. A warning is logged when zero
+  active national approvers remain; administrators on production
+  databases must open **Approvals > Configuration > Approval
+  Definitions**, select **DRIMS: Large Value (3-Tier)**, and appoint a
+  real active user (or update the tier approval type) on **National
+  Approval (DMC)** before approving large-value requests. To use the
+  demo accounts interactively on a non-production instance installed
+  without demo data, reactivate them explicitly under **Settings >
+  Users**.
 
 19.0.2.0.0
 ~~~~~~~~~~

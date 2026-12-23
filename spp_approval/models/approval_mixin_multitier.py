@@ -205,18 +205,21 @@ class ApprovalMixinMultitier(models.AbstractModel):
         }
 
     def _do_reject(self, reason):
-        """Override to handle multi-tier rejection."""
+        """Override to handle multi-tier rejection; single-tier delegates to super()."""
         self.ensure_one()
 
         # Find active review
         active_review = self.approval_review_ids.filtered(lambda r: r.status == "pending")[:1]
 
-        if active_review and active_review.is_multitier:
-            # Multi-tier: reject current tier (cascades to review)
-            active_review.action_reject_tier(reason)
+        if not (active_review and active_review.is_multitier):
+            return super()._do_reject(reason)
 
-        # Update record state (same for both modes)
-        self.write(
+        # Multi-tier: reject current tier (cascades to review)
+        active_review.action_reject_tier(reason)
+        active_review.flush_recordset(["status"])
+
+        # Update record state
+        self._write_approval_fields(
             {
                 "approval_state": "rejected",
                 "rejected_by_id": self.env.user.id,

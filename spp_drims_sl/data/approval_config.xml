@@ -123,12 +123,25 @@
         <field name="sla_hours">24</field>
     </record>
 
-    <record id="tier_large_national" model="spp.approval.tier">
-        <field name="name">National Approval (DMC)</field>
-        <field name="sequence">30</field>
-        <field name="definition_id" ref="approval_def_large" />
-        <field name="approval_type">user</field>
-        <field name="approval_user_ids" eval="[(4, ref('user_approver_national'))]" />
-        <field name="sla_hours">48</field>
-    </record>
+    <!--
+        Seed default for the National Approval tier. Marked noupdate="1" so
+        operator-configured national approvers and SLA settings (including
+        removing the demo account) survive module upgrades, and so subsequent
+        upgrades on non-demo databases do not re-write the archived demo user
+        onto this tier (which would fail ApprovalTier._check_approver_config
+        with zero active approvers).
+    -->
+    <data noupdate="1">
+        <record id="tier_large_national" model="spp.approval.tier">
+            <field name="name">National Approval (DMC)</field>
+            <field name="sequence">30</field>
+            <field name="definition_id" ref="approval_def_large" />
+            <field name="approval_type">user</field>
+            <field
+                name="approval_user_ids"
+                eval="[(4, ref('user_approver_national'))]"
+            />
+            <field name="sla_hours">48</field>
+        </record>
+    </data>
 </odoo>

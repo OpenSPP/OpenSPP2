@@ -25,6 +25,7 @@ from unittest.mock import patch
 from odoo.exceptions import UserError, ValidationError
 from odoo.tests import Form, tagged
 
+from ..models.phone_number import SPPPhoneNumber
 from .common import RegistryCommon
 
 
@@ -115,9 +116,26 @@ class TestComputePhoneSanitized(PhoneCommon):
         Worth flagging: this means ``phone_sanitized`` can hold an
         un-E164'd value when parsing fails. If you'd rather it be empty,
         the compute needs to filter the fallback explicitly.
+
+        Always exercises ``spp_registry``'s own ``_compute_phone_sanitized``
+        class method on an in-memory ``new()`` record using a value containing
+        a space so the registry fallback stays under test even when
+        ``spp_base_common`` is installed (which overrides both ``create()`` to
+        refuse letters and ``_compute_phone_sanitized()`` to strip spaces and
+        punctuation instead of calling ``_phone_format``). When
+        ``spp_base_common`` is not installed, the persisted ``create()`` path
+        is exercised as well.
         """
-        rec = self.PhoneNumber.create({"partner_id": self.individual_a.id, "phone_no": "abcxyz"})
-        self.assertEqual(rec.phone_sanitized, "abcxyz")
+        rec = self.PhoneNumber.new({"partner_id": self.individual_a.id, "phone_no": "abc xyz"})
+        SPPPhoneNumber._compute_phone_sanitized(rec)
+        self.assertEqual(rec.phone_sanitized, "abc xyz")
+
+        if (
+            "spp.phone.validation" not in self.env
+            and type(self.PhoneNumber)._compute_phone_sanitized is SPPPhoneNumber._compute_phone_sanitized
+        ):
+            persisted = self.PhoneNumber.create({"partner_id": self.individual_a.id, "phone_no": "abc xyz"})
+            self.assertEqual(persisted.phone_sanitized, "abc xyz")
 
     def test_phone_validation_unavailable_returns_original(self):
         """When ``phone_validation`` failed to import (older Odoo /

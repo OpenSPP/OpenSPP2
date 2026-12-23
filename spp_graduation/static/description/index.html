@@ -485,8 +485,8 @@ managers only)</li>
 <h1>Security</h1>
 <table border="1" class="docutils">
 <colgroup>
-<col width="59%" />
-<col width="41%" />
+<col width="61%" />
+<col width="39%" />
 </colgroup>
 <thead valign="bottom">
 <tr><th class="head">Group</th>
@@ -497,12 +497,27 @@ managers only)</li>
 <tr><td><tt class="docutils literal">spp_graduation.group_spp_graduation_user</tt></td>
 <td>Read pathways/criteria;
 read/write/create own
-assessments (no delete); full
-CRUD on own criteria responses</td>
+assessments in draft (no
+delete); full CRUD on own
+criteria responses while in
+draft</td>
 </tr>
 <tr><td><tt class="docutils literal">spp_graduation.group_spp_graduation_manager</tt></td>
 <td>Full CRUD on all graduation
-models</td>
+models; approve assessments
+assessed by another user, reject
+submitted assessments, and reset
+submitted or rejected
+assessments to draft</td>
+</tr>
+<tr><td><tt class="docutils literal">spp_graduation.group_spp_graduation_self_approve</tt></td>
+<td>Opt-in override (assigned to
+nobody by default) allowing a
+Graduation Manager in
+single-officer deployments to
+approve assessments where they
+are also the assessor; requires
+<tt class="docutils literal">group_spp_graduation_manager</tt></td>
 </tr>
 </tbody>
 </table>
@@ -1005,6 +1020,24 @@ pathways</li>
 </div>
 </div>
 <div class="section" id="section-1">
+<h1>19.0.2.0.2</h1>
+<ul class="simple">
+<li>fix(security): harden graduation assessment workflow boundaries across
+ORM and views. <tt class="docutils literal">action_approve</tt>, <tt class="docutils literal">action_reject</tt>, and
+<tt class="docutils literal">action_reset_draft</tt> require <tt class="docutils literal">group_spp_graduation_manager</tt>, and
+approval requires a manager independent of <tt class="docutils literal">assessor_id</tt> unless the
+manager is also explicitly assigned the opt-in
+<tt class="docutils literal">group_spp_graduation_self_approve</tt> group (unassigned by default for
+single-officer deployments). Interactive creation starts in <tt class="docutils literal">draft</tt>,
+duplication resets workflow and approval outcome fields to a fresh
+draft, non-draft assessments freeze content, assignment
+(<tt class="docutils literal">assessor_id</tt>), and criteria responses
+(<tt class="docutils literal">spp.graduation.criteria.response</tt>) until a manager resets to
+draft, and form views align readonly states, Approve button
+visibility, and status messages with the ORM.</li>
+</ul>
+</div>
+<div class="section" id="section-2">
 <h1>19.0.2.0.1</h1>
 <ul class="simple">
 <li>fix(views): add a “Graduation Criteria” menu item directly under the
@@ -1019,7 +1052,7 @@ above.</li>
 the Settings → Users access-rights UI.</li>
 </ul>
 </div>
-<div class="section" id="section-2">
+<div class="section" id="section-3">
 <h1>19.0.2.0.0</h1>
 <ul class="simple">
 <li>Initial migration to OpenSPP2</li>

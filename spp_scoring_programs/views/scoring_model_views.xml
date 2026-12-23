@@ -19,7 +19,16 @@
             </xpath>
             <xpath expr="//notebook" position="inside">
                 <page string="Programs" name="programs">
-                    <field name="program_ids">
+                    <field name="program_ids" groups="spp_programs.group_programs_read">
+                        <list>
+                            <field name="name" />
+                        </list>
+                    </field>
+                    <field
+                        name="program_ids"
+                        groups="!spp_programs.group_programs_read"
+                        context="{'list_view_ref': 'spp_scoring_programs.view_spp_program_scoring_summary_list', 'form_view_ref': 'spp_scoring_programs.view_spp_program_scoring_summary_form'}"
+                    >
                         <list>
                             <field name="name" />
                         </list>

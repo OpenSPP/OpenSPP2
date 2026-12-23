@@ -536,6 +536,20 @@ matching conditions</li>
 </div>
 </div>
 <div class="section" id="section-1">
+<h1>19.0.2.0.3</h1>
+<ul class="simple">
+<li>fix(portal): normalize the <tt class="docutils literal">category_id</tt> form parameter in
+<tt class="docutils literal">/my/ticket/submit</tt> to a valid integer before creating the ticket.
+HTTP form parameters arrive as strings, and Odoo 19’s
+<tt class="docutils literal">Many2one.convert_to_cache</tt> ignores string values and stores
+<tt class="docutils literal">None</tt>, leaving portal-submitted tickets with an empty category.
+Blank or omitted categories remain optional (empty), while malformed,
+out-of-range, nonexistent, or archived category IDs are logged and
+ignored instead of failing or bypassing visibility checks under
+<tt class="docutils literal">sudo()</tt>.</li>
+</ul>
+</div>
+<div class="section" id="section-2">
 <h1>19.0.2.0.2</h1>
 <ul class="simple">
 <li>fix(security): portal users can now only access their OWN grievance
@@ -557,7 +571,7 @@ resolve back to the real ticket, which would have escalated it for a
 change the user never saved.</li>
 </ul>
 </div>
-<div class="section" id="section-2">
+<div class="section" id="section-3">
 <h1>19.0.2.0.1</h1>
 <ul class="simple">
 <li>fix(views): gate the “Helpdesk” top-level menu
@@ -569,7 +583,7 @@ Program Viewer/Validator/Cycle Approver, Global Registrar, CR roles,
 Farm User/Manager).</li>
 </ul>
 </div>
-<div class="section" id="section-3">
+<div class="section" id="section-4">
 <h1>19.0.2.0.0</h1>
 <ul class="simple">
 <li>Initial migration to OpenSPP2</li>

@@ -459,6 +459,15 @@ or extend the status selection</li>
 </div>
 </div>
 <div class="section" id="section-1">
+<h1>19.0.2.0.1</h1>
+<ul class="simple">
+<li>fix(security): lock <tt class="docutils literal">case_id</tt> on graduation assessments outside
+<tt class="docutils literal">draft</tt> state in both the ORM (<tt class="docutils literal">_get_locked_content_fields</tt>) and
+the inherited assessment form view (<tt class="docutils literal"><span class="pre">readonly=&quot;state</span> != 'draft'&quot;</tt>)
+to match <tt class="docutils literal">spp_graduation</tt> workflow immutability.</li>
+</ul>
+</div>
+<div class="section" id="section-2">
 <h1>19.0.2.0.0</h1>
 <ul class="simple">
 <li>Initial migration to OpenSPP2</li>

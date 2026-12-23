@@ -6,15 +6,29 @@
         <field name="model">spp.graduation.criteria.response</field>
         <field name="arch" type="xml">
             <form string="Criteria Response">
+                <field name="assessment_state" invisible="1" />
                 <group col="2">
                     <group name="response_main">
                         <field name="criteria_id" readonly="1" />
-                        <field name="score" />
-                        <field name="is_met" widget="boolean_toggle" />
-                        <field name="value" />
+                        <field
+                            name="score"
+                            readonly="assessment_state and assessment_state != 'draft'"
+                        />
+                        <field
+                            name="is_met"
+                            widget="boolean_toggle"
+                            readonly="assessment_state and assessment_state != 'draft'"
+                        />
+                        <field
+                            name="value"
+                            readonly="assessment_state and assessment_state != 'draft'"
+                        />
                     </group>
                     <group name="response_detail">
-                        <field name="notes" />
+                        <field
+                            name="notes"
+                            readonly="assessment_state and assessment_state != 'draft'"
+                        />
                     </group>
                 </group>
                 <group name="evidence_section" string="Evidence">
@@ -23,6 +37,7 @@
                         widget="many2many_binary"
                         nolabel="1"
                         colspan="2"
+                        readonly="assessment_state and assessment_state != 'draft'"
                     />
                 </group>
             </form>
@@ -138,7 +153,7 @@
                         name="action_approve"
                         string="Approve"
                         type="object"
-                        invisible="state != 'submitted'"
+                        invisible="state != 'submitted' or not can_approve"
                         class="oe_highlight"
                         groups="spp_graduation.group_spp_graduation_manager"
                     />
@@ -163,6 +178,7 @@
                     />
                 </header>
                 <sheet>
+                    <field name="can_approve" invisible="1" />
                     <div class="oe_button_box" name="button_box" />
 
                     <div class="oe_title">
@@ -181,7 +197,7 @@
                         <strong>Pending Review</strong>
                         <p
                             class="mb-0"
-                        >This assessment is awaiting manager approval.</p>
+                        >This assessment is locked while awaiting approval from an independent graduation manager. A graduation manager must reset it to draft to make changes.</p>
                     </div>
                     <div
                         class="alert alert-danger mb-3"
@@ -192,7 +208,7 @@
                         <strong>Rejected</strong>
                         <p
                             class="mb-0"
-                        >This assessment was rejected. Review and reset to draft to resubmit.</p>
+                        >This assessment was rejected and cannot be edited directly. A graduation manager must reset it to draft to make changes and resubmit.</p>
                     </div>
 
                     <notebook>
@@ -202,20 +218,20 @@
                                 <group name="main_info">
                                     <field
                                         name="partner_id"
-                                        readonly="state in ('approved', 'rejected')"
+                                        readonly="state != 'draft'"
                                     />
                                     <field
                                         name="pathway_id"
-                                        readonly="state in ('approved', 'rejected')"
+                                        readonly="state != 'draft'"
                                     />
                                     <field
                                         name="assessment_date"
-                                        readonly="state in ('approved', 'rejected')"
+                                        readonly="state != 'draft'"
                                     />
                                     <field
                                         name="assessor_id"
                                         widget="many2one_avatar_user"
-                                        readonly="state in ('approved', 'rejected')"
+                                        readonly="state != 'draft'"
                                     />
                                 </group>
                                 <group name="status_info">
@@ -240,6 +256,7 @@
                                     <field
                                         name="company_id"
                                         groups="base.group_multi_company"
+                                        readonly="state != 'draft'"
                                     />
                                 </group>
                             </group>
@@ -247,10 +264,7 @@
 
                         <!-- Tab 2: Criteria Responses -->
                         <page string="Criteria Responses" name="responses">
-                            <field
-                                name="response_ids"
-                                readonly="state in ('approved', 'rejected')"
-                            >
+                            <field name="response_ids" readonly="state != 'draft'">
                                 <list editable="bottom">
                                     <field name="criteria_id" />
                                     <field name="score" />
@@ -265,7 +279,7 @@
                                 <form>
                                     <group col="2">
                                         <group name="response_main">
-                                            <field name="criteria_id" readonly="1" />
+                                            <field name="criteria_id" readonly="id" />
                                             <field name="score" />
                                             <field
                                                 name="is_met"
@@ -295,7 +309,7 @@
                                 <group name="recommendation_info">
                                     <field
                                         name="recommendation"
-                                        readonly="state in ('approved', 'rejected')"
+                                        readonly="state != 'draft'"
                                     />
                                 </group>
                                 <group name="recommendation_extra" />
@@ -306,7 +320,7 @@
                                     nolabel="1"
                                     colspan="2"
                                     placeholder="Enter detailed recommendation notes..."
-                                    readonly="state in ('approved', 'rejected')"
+                                    readonly="state != 'draft'"
                                 />
                             </group>
                         </page>

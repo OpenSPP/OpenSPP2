@@ -39,3 +39,4 @@ from . import test_field_mapping_transform
 from . import test_routing_field
 from . import test_birthdate_mixin
 from . import test_create_wizard_search
+from . import test_cr_role_tiers

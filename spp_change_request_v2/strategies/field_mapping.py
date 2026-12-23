@@ -88,6 +88,49 @@ class SPPCRStrategyFieldMapping(models.AbstractModel):
             return True
         return proposed != self.current_target_value(mapping, registrant)
 
+    def _proposed_write_values(self, change_request, detail, registrant, mappings):
+        """Return the ``{target_field: value}`` dict that ``apply()`` would write.
+
+        Shared with the post-submit detail reconstruction checks so repair,
+        approval, and apply all evaluate the exact same diff (transforms
+        included) and cannot disagree.
+        """
+        values = {}
+        for mapping in mappings:
+            source_value = self.proposed_target_value(mapping, detail, registrant)
+            current_value = self.current_target_value(mapping, registrant)
+
+            # Skip if value hasn't changed
+            if source_value == current_value:
+                continue
+
+            # Empty values are applied too (rather than skipped): a user may be
+            # intentionally clearing a field.
+            values[mapping.target_field] = source_value
+        return values
+
+    def _target_field_labels(self, field_names, registrant):
+        """Return sorted human-readable field labels for error messages."""
+        labels = set()
+        for field_name in field_names:
+            label = field_name
+            if registrant and field_name in registrant._fields:
+                label = registrant._fields[field_name].string or field_name
+            labels.add(label)
+        return sorted(labels)
+
+    def _raise_reconstructed_overwrite_error(self, values, registrant):
+        """Refuse to let a post-submit reconstructed detail overwrite registrant edits."""
+        labels = self._target_field_labels(values, registrant)
+        raise UserError(
+            _(
+                "The details of this change request were reconstructed after submission "
+                "and cannot overwrite subsequent changes to: %(fields)s. "
+                "Reset the request to draft and enter the details again.",
+                fields=", ".join(labels),
+            )
+        )
+
     def apply(self, change_request):
         """Apply field mappings from detail to registrant."""
         registrant = change_request.registrant_id
@@ -125,18 +168,13 @@ class SPPCRStrategyFieldMapping(models.AbstractModel):
                 )
             )
 
-        values = {}
-        for mapping in mappings:
-            source_value = self.proposed_target_value(mapping, detail, registrant)
-            current_value = self.current_target_value(mapping, registrant)
+        values = self._proposed_write_values(change_request, detail, registrant, mappings)
 
-            # Skip if value hasn't changed
-            if source_value == current_value:
-                continue
-
-            # Empty values are applied too (rather than skipped): a user may be
-            # intentionally clearing a field.
-            values[mapping.target_field] = source_value
+        # A detail reconstructed after submission only mirrored the registrant
+        # at repair time; it was never authored as a proposal. If the registrant
+        # changed since repair, applying the snapshot would revert that edit.
+        if values and change_request.is_detail_reconstructed:
+            self._raise_reconstructed_overwrite_error(values, registrant)
 
         if values:
             _logger.info(

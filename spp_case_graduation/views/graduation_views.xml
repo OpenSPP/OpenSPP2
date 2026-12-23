@@ -7,7 +7,7 @@
         <field name="inherit_id" ref="spp_graduation.view_graduation_assessment_form" />
         <field name="arch" type="xml">
             <xpath expr="//field[@name='partner_id']" position="after">
-                <field name="case_id" readonly="state in ('approved', 'rejected')" />
+                <field name="case_id" readonly="state != 'draft'" />
             </xpath>
         </field>
     </record>

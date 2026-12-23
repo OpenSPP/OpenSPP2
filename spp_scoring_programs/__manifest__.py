@@ -2,7 +2,7 @@
 {
     "name": "OpenSPP Scoring Programs Bridge",
     "category": "OpenSPP/Targeting",
-    "version": "19.0.2.0.1",
+    "version": "19.0.2.0.2",
     "sequence": 1,
     "author": "OpenSPP.org",
     "website": "https://github.com/OpenSPP/OpenSPP2",
@@ -16,8 +16,8 @@
     ],
     "data": [
         "security/ir.model.access.csv",
-        "views/scoring_model_views.xml",
         "views/program_views.xml",
+        "views/scoring_model_views.xml",
     ],
     "assets": {},
     "application": False,

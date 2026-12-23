@@ -46,6 +46,10 @@ The generator imports approximately 3,500 areas, creates 2-3 incidents with 40+ 
 | ------------------------------- | --------- |
 | `spp_drims.group_drims_manager` | Full CRUD |
 
+Before upgrading a non-demo database, staff using the built-in `spp_drims_sl_demo` accounts must move to individually assigned real accounts. Reassign active work and approvals, and verify a separate active administrator account (and a real active national approver if also upgrading `spp_drims_sl`). Archiving identifies these built-in user records by XML ID (`spp_drims_sl_demo.user_*`), so they are still archived even if renamed or given a new login or password. Do not reactivate built-in demo accounts in production.
+
+On databases installed without demo data, `post_init_hook` (and the `19.0.2.1.1` post-migration on `-u spp_drims_sl_demo` upgrades from `19.0.2.1.0` or earlier) archives the six default-credential demo users while leaving unrelated users untouched. Intentional demo generation via **Settings > Demo Data > Load DRIMS Demo** continues to work while those accounts stay archived. To log in with these demo accounts on a non-production instance installed without demo data, reactivate them deliberately under **Settings > Users**.
+
 ### Extension Points
 
 - Override `_generate_incidents()` to customize incident scenarios for country-specific disaster types
