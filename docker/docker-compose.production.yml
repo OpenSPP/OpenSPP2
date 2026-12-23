@@ -82,7 +82,8 @@ services:
   # ==========================================================================
   # Comment out this service if using DATABASE_URL with external database
   db:
-    image: postgis/postgis:18-3.6-alpine
+    image: postgis/postgis:18-3.7-alpine
+    platform: linux/amd64
     environment:
       # NOTE: POSTGRES_USER is created as a superuser by the image.
       # Option A (strict): set DB_ADMIN_USER to an admin role, set DB_USER to a non-superuser,
@@ -316,11 +317,12 @@ services:
   # ==========================================================================
   # Backup - Automated PostgreSQL/PostGIS backups
   # ==========================================================================
-  # Uses official PostGIS image for full compatibility with spatial data.
+  # Uses the same PostGIS image as the database for spatial compatibility.
   # Backups run daily at 2am by default (configurable via BACKUP_SCHEDULE).
   # Retention: 7 daily, 4 weekly, 6 monthly backups.
   backup:
-    image: postgis/postgis:18-3.6-alpine
+    image: postgis/postgis:18-3.7-alpine
+    platform: linux/amd64
     entrypoint: ["/backup-entrypoint.sh"]
     depends_on:
       db:

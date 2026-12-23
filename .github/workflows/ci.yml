@@ -131,7 +131,7 @@ jobs:
 
     services:
       db:
-        image: postgis/postgis:18-3.6-alpine
+        image: postgis/postgis:18-3.7-alpine
         env:
           POSTGRES_USER: odoo
           POSTGRES_PASSWORD: odoo

@@ -190,10 +190,10 @@ jobs:
 
   # ===========================================================================
   # Trivy - Container image and filesystem scan
-  # The image scan covers the OpenSPP runtime built by docker/Dockerfile. External
-  # production sidecars (Traefik, PostGIS, ClamAV, nginx, and Fluentd) are not pulled
-  # into pull-request jobs because their moving multi-architecture tags are not a
-  # reproducible gate. Review and scan those upstream images when their tags change.
+  # The image scan covers the OpenSPP runtime built by docker/Dockerfile. The
+  # official PostGIS image is checked separately below. Other external sidecars
+  # (Traefik, ClamAV, nginx, and Fluentd) use upstream images that are not pulled
+  # into pull-request jobs. Review and scan them when their tags change.
   # ===========================================================================
   trivy:
     name: Container Scan (Trivy)
@@ -305,3 +305,51 @@ jobs:
             echo "Fixable HIGH or CRITICAL Trivy findings must be remediated or reviewed."
             exit 1
           fi
+
+  postgis-scan:
+    name: PostGIS Image Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pull official PostGIS image
+        run: docker pull --platform linux/amd64 postgis/postgis:18-3.7-alpine
+
+      - name: Test PostGIS compatibility
+        run: docker/tests/test_postgis_image.sh postgis/postgis:18-3.7-alpine
+
+      - name: Test existing PostGIS 3.6 volume upgrade
+        run: |
+          docker/tests/test_postgis_upgrade.sh \
+            postgis/postgis:18-3.6-alpine@sha256:c53a483fc274072dfa02cd491efa79f3c8ae0a10774a0ece6c9c53b6a632cdef \
+            postgis/postgis:18-3.7-alpine
+
+      - name: Report all PostGIS image findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: postgis/postgis:18-3.7-alpine
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+          format: sarif
+          output: trivy-postgis-results.sarif
+
+      - name: Upload PostGIS image SARIF
+        if: always() && hashFiles('trivy-postgis-results.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-postgis-results.sarif
+          category: trivy-postgis
+        continue-on-error: true
+
+      - name: Gate on fixable PostGIS OS findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: postgis/postgis:18-3.7-alpine
+          scanners: vuln
+          vuln-type: os
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore-postgis.yaml
+          exit-code: "1"
+          format: table
