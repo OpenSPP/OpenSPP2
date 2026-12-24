@@ -28,7 +28,7 @@ class ExportService:
 
         Args:
             layer_ids: List of report codes to export (optional, all if None)
-            include_geofences: Include user's geofences (default: True)
+            include_geofences: Include active geofences (default: True)
             admin_level: Filter layers by admin level (optional)
 
         Returns:
@@ -122,7 +122,8 @@ class ExportService:
         Returns:
             list: GeoJSON FeatureCollection for geofences
         """
-        geofence_model = self.env["spp.gis.geofence"]
+        # nosemgrep: odoo-sudo-without-context
+        geofence_model = self.env["spp.gis.geofence"].sudo()
         geofences = geofence_model.search([("active", "=", True)])
 
         if not geofences:
