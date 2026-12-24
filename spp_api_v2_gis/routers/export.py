@@ -33,7 +33,7 @@ async def export_geopackage(
     ] = None,
     include_geofences: Annotated[
         bool,
-        Query(description="Include user's geofences in export"),
+        Query(description="Include active geofences in export"),
     ] = True,
     admin_level: Annotated[
         int | None,
@@ -52,7 +52,7 @@ async def export_geopackage(
 
     **What's Included:**
     - Each requested layer as a separate table/file
-    - User's active geofences (if include_geofences=true)
+    - Active geofences (if include_geofences=true)
     - Proper geometry columns and CRS (EPSG:4326)
 
     **Usage in QGIS:**
@@ -64,7 +64,7 @@ async def export_geopackage(
         env: Odoo environment
         api_client: Authenticated API client
         layer_ids: Comma-separated report codes (e.g., "pop_density,poverty_rate")
-        include_geofences: Whether to include user's saved geofences
+        include_geofences: Whether to include active geofences
         admin_level: Filter layers to specific admin level (e.g., 2 for districts)
 
     Returns:

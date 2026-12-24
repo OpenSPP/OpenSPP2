@@ -468,3 +468,27 @@ class TestExportService(TransactionCase):
         self.assertIsInstance(content, bytes)
         self.assertIsInstance(filename, str)
         self.assertIsInstance(content_type, str)
+
+    def test_export_with_geofences_as_public_user(self):
+        """The default export works for the user the API endpoint runs as."""
+        from ..services.export_service import ExportService
+
+        archived = self.env["spp.gis.geofence"].create(
+            {
+                "name": "Archived Export Geofence",
+                "geometry": json.dumps(self.sample_polygon),
+                "active": False,
+            }
+        )
+        service = ExportService(self.env(user=self.env.ref("base.public_user")))
+
+        content, _filename, _content_type = service.export_geopackage(
+            layer_ids=["export_test_report_1"],
+        )
+        self.assertTrue(content)
+
+        [(layer_name, geojson)] = service._collect_geofences()
+        self.assertEqual(layer_name, "geofences")
+        exported = {feature["id"] for feature in geojson["features"]}
+        self.assertLessEqual({self.geofence1.uuid, self.geofence2.uuid}, exported)
+        self.assertNotIn(archived.uuid, exported)
