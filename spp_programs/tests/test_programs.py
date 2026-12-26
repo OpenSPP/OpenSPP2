@@ -4,6 +4,7 @@ from unittest.mock import patch
 from odoo import fields
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
+from odoo.tests.common import new_test_user
 from odoo.tools import mute_logger
 
 
@@ -837,10 +838,15 @@ class TestSPPProgram(TransactionCase):
             ]
         )
 
-        action = self.program.open_eligible_beneficiaries_form()
-        self.assertEqual(self.program.eligible_beneficiaries_count, 1)
-        self.assertEqual(self.program.beneficiaries_count, 2)
-        self.assertCountEqual(self.env[action["res_model"]].search(action["domain"]), memberships)
+        officer = new_test_user(
+            self.env, login="program_membership_officer", groups="base.group_user,spp_programs.group_programs_officer"
+        )
+        program = self.program.with_user(officer)
+        self.assertFalse(program.env.is_admin(), "Button must run without admin privileges")
+        action = program.open_eligible_beneficiaries_form()
+        self.assertEqual(program.eligible_beneficiaries_count, 1)
+        self.assertEqual(program.beneficiaries_count, 2)
+        self.assertCountEqual(program.env[action["res_model"]].search(action["domain"]), memberships)
         self.assertEqual(action["context"].get("search_default_enrolled_state"), 1)
 
     def test_open_duplicate_membership_form_returns_action(self):
