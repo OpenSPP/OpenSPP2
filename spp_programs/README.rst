@@ -254,6 +254,13 @@ Dependencies
 Changelog
 =========
 
+19.0.2.4.1
+~~~~~~~~~~
+
+- fix(spp_programs): the Enrolled button opens the memberships it
+  counts. Clear the Enrolled filter to see all memberships for the
+  program. The Overview shows both Enrolled and All Memberships (#622).
+
 19.0.2.4.0
 ~~~~~~~~~~
 

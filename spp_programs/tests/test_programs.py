@@ -825,6 +825,24 @@ class TestSPPProgram(TransactionCase):
         self.assertEqual(result["type"], "ir.actions.act_window")
         self.assertEqual(result["res_model"], "spp.program.membership")
 
+    def test_enrolled_button_matches_membership_count(self):
+        """The initial filter matches the button count and can be cleared to see all memberships."""
+        exited_group = self.env["res.partner"].create(
+            {"name": "Exited Group [TEST]", "is_registrant": True, "is_group": True}
+        )
+        memberships = self.env["spp.program.membership"].create(
+            [
+                {"program_id": self.program.id, "partner_id": self.registrant_group.id, "state": "enrolled"},
+                {"program_id": self.program.id, "partner_id": exited_group.id, "state": "exited"},
+            ]
+        )
+
+        action = self.program.open_eligible_beneficiaries_form()
+        self.assertEqual(self.program.eligible_beneficiaries_count, 1)
+        self.assertEqual(self.program.beneficiaries_count, 2)
+        self.assertCountEqual(self.env[action["res_model"]].search(action["domain"]), memberships)
+        self.assertEqual(action["context"].get("search_default_enrolled_state"), 1)
+
     def test_open_duplicate_membership_form_returns_action(self):
         """open_duplicate_membership_form() returns an act_window for duplicates."""
         result = self.program.open_duplicate_membership_form()

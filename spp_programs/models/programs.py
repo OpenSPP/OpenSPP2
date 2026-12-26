@@ -140,11 +140,11 @@ class SPPProgram(models.Model):
 
     # Statistics
     eligible_beneficiaries_count = fields.Integer(
-        string="# Eligible Beneficiaries",
+        string="Enrolled",
         readonly=True,
         compute="_compute_eligible_beneficiary_count",
     )
-    beneficiaries_count = fields.Integer(string="# Beneficiaries", readonly=True, compute="_compute_beneficiary_count")
+    beneficiaries_count = fields.Integer(string="All Memberships", readonly=True, compute="_compute_beneficiary_count")
 
     cycles_count = fields.Integer(string="# Cycles", compute="_compute_cycle_count", store=True)
     duplicate_membership_count = fields.Integer(
@@ -796,6 +796,7 @@ class SPPProgram(models.Model):
                     "default_program_id": self.id,
                     "active_id": self.id,
                     "active_model": "spp.program",
+                    "search_default_enrolled_state": 1,
                     "search_default_program_id": self.id,
                 },
                 "domain": [("program_id", "=", self.id)],
