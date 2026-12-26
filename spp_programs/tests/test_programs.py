@@ -4,6 +4,7 @@ from unittest.mock import patch
 from odoo import fields
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
+from odoo.tests.common import new_test_user
 from odoo.tools import mute_logger
 
 
@@ -824,6 +825,29 @@ class TestSPPProgram(TransactionCase):
         result = self.program.open_eligible_beneficiaries_form()
         self.assertEqual(result["type"], "ir.actions.act_window")
         self.assertEqual(result["res_model"], "spp.program.membership")
+
+    def test_enrolled_button_matches_membership_count(self):
+        """The initial filter matches the button count and can be cleared to see all memberships."""
+        exited_group = self.env["res.partner"].create(
+            {"name": "Exited Group [TEST]", "is_registrant": True, "is_group": True}
+        )
+        memberships = self.env["spp.program.membership"].create(
+            [
+                {"program_id": self.program.id, "partner_id": self.registrant_group.id, "state": "enrolled"},
+                {"program_id": self.program.id, "partner_id": exited_group.id, "state": "exited"},
+            ]
+        )
+
+        officer = new_test_user(
+            self.env, login="program_membership_officer", groups="base.group_user,spp_programs.group_programs_officer"
+        )
+        program = self.program.with_user(officer)
+        self.assertFalse(program.env.is_admin(), "Button must run without admin privileges")
+        action = program.open_eligible_beneficiaries_form()
+        self.assertEqual(program.eligible_beneficiaries_count, 1)
+        self.assertEqual(program.beneficiaries_count, 2)
+        self.assertCountEqual(program.env[action["res_model"]].search(action["domain"]), memberships)
+        self.assertEqual(action["context"].get("search_default_enrolled_state"), 1)
 
     def test_open_duplicate_membership_form_returns_action(self):
         """open_duplicate_membership_form() returns an act_window for duplicates."""

@@ -14,7 +14,7 @@ Part of OpenSPP. See LICENSE file for full copyright and licensing details.
             <list sample="1" decoration-muted="state == 'ended'">
                 <field name="name" />
                 <field name="target_type" />
-                <field name="eligible_beneficiaries_count" string="Beneficiaries" />
+                <field name="eligible_beneficiaries_count" />
                 <field name="cycles_count" string="Cycles" />
                 <field
                     name="company_id"
@@ -204,7 +204,6 @@ Part of OpenSPP. See LICENSE file for full copyright and licensing details.
                             <field
                                 name="eligible_beneficiaries_count"
                                 widget="statinfo"
-                                string="Beneficiaries"
                             />
                         </button>
                         <button
