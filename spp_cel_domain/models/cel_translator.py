@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from datetime import date
 from typing import Any
 
 from odoo import api, fields, models
@@ -38,16 +39,17 @@ _TRANSLATION_CACHE_EVICT_SIZE = 32
 _MAX_IN_CLAUSE_SIZE = 1000
 
 
-def _make_cache_key(expression: str, model: str, cfg: dict) -> str:
-    """Create a hashable cache key from expression, model, and config.
+def _make_cache_key(expression: str, model: str, cfg: dict, days: tuple = ()) -> tuple:
+    """Create a hashable cache key from expression, model, config and dates.
 
     Args:
         expression: CEL expression string
         model: Model name
         cfg: Configuration dictionary
+        days: Dates the translation may have been resolved against
 
     Returns:
-        A string cache key that uniquely identifies this translation request
+        A cache key that uniquely identifies this translation request
     """
     # Create a hash of the config to keep key size manageable
     # Sort items to ensure consistent hashing
@@ -60,16 +62,17 @@ def _make_cache_key(expression: str, model: str, cfg: dict) -> str:
         # Cache key only, cfg is internal config not user data
         cfg_hash = hashlib.md5(str(cfg).encode()).hexdigest()[:8]  # nosec B324
 
-    return (expression, model, cfg_hash)
+    return (expression, model, cfg_hash, days)
 
 
-def get_cached_translation(expression: str, model: str, cfg: dict):
+def get_cached_translation(expression: str, model: str, cfg: dict, days: tuple = ()):
     """Get cached translation if available.
 
     Args:
         expression: CEL expression string
         model: Model name
         cfg: Configuration dictionary
+        days: Dates the translation may have been resolved against
 
     Returns:
         Cached (plan, explain) tuple if found, None otherwise
@@ -77,11 +80,11 @@ def get_cached_translation(expression: str, model: str, cfg: dict):
     if not _translation_cache_enabled:
         return None
 
-    key = _make_cache_key(expression, model, cfg)
+    key = _make_cache_key(expression, model, cfg, days)
     return _translation_cache.get(key)
 
 
-def cache_translation(expression: str, model: str, cfg: dict, result: tuple):
+def cache_translation(expression: str, model: str, cfg: dict, result: tuple, days: tuple = ()):
     """Cache a translation result.
 
     Args:
@@ -89,13 +92,14 @@ def cache_translation(expression: str, model: str, cfg: dict, result: tuple):
         model: Model name
         cfg: Configuration dictionary
         result: (plan, explain) tuple to cache
+        days: Dates the translation may have been resolved against
     """
     global _translation_cache
 
     if not _translation_cache_enabled:
         return
 
-    key = _make_cache_key(expression, model, cfg)
+    key = _make_cache_key(expression, model, cfg, days)
     _translation_cache[key] = result
 
     # Limit cache size using simple FIFO eviction
@@ -140,8 +144,13 @@ class CelTranslator(models.AbstractModel):
         Returns:
             Tuple of (plan, explain) where plan is the query plan and explain is a human-readable description
         """
+        # age_years(), today() and the period helpers become fixed dates in the plan,
+        # so a cached plan is only valid on the day it was made. The server's and the
+        # user's day can differ, and both are used.
+        days = (date.today(), fields.Date.context_today(self))
+
         # Check cache first
-        cached = get_cached_translation(expr, model, cfg)
+        cached = get_cached_translation(expr, model, cfg, days)
         if cached is not None:
             _logger.debug(f"[CEL Translator] Using cached translation for expression: {expr[:50]}...")
             return cached
@@ -151,9 +160,10 @@ class CelTranslator(models.AbstractModel):
         ctx: dict[str, Any] = {"_cache": {}}
         plan, explain = self._to_plan(model, ast, cfg, ctx)
 
-        # Cache the result
+        # Cache the result, unless it holds the current time
         result = (plan, explain)
-        cache_translation(expr, model, cfg, result)
+        if not ctx["_cache"].get("uses_now"):
+            cache_translation(expr, model, cfg, result, days)
 
         return result
 
@@ -1043,6 +1053,8 @@ class CelTranslator(models.AbstractModel):
             if node.func.name == "today":
                 return fields.Date.context_today(self)
             if node.func.name == "now":
+                if cache is not None:
+                    cache["uses_now"] = True
                 return fields.Datetime.now()
             # cycle helpers implemented above (cycle/last_cycle/first_cycle/previous/next)
             if node.func.name == "previous":

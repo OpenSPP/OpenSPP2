@@ -1,6 +1,10 @@
 # Part of OpenSPP. See LICENSE file for full copyright and licensing details.
 """Unit tests for the CEL translator's module-level translation cache."""
 
+from datetime import date
+
+from freezegun import freeze_time
+
 from odoo.tests import TransactionCase, tagged
 
 from ..models import cel_translator as ct
@@ -45,3 +49,59 @@ class TestCelTranslatorCache(TransactionCase):
         # The oldest entry has been evicted, and the cache stays bounded.
         self.assertIsNone(ct.get_cached_translation("expr_0", "m", {}))
         self.assertLessEqual(len(ct._translation_cache), ct._TRANSLATION_CACHE_MAX_SIZE)
+
+    def _matches(self, expression, person):
+        result = self.env["spp.cel.service"].compile_expression(
+            expression, "registry_individuals", base_domain=[("id", "=", person.id)], limit=1
+        )
+        self.assertTrue(result["valid"], result.get("error"))
+        return result["count"] == 1
+
+    def test_age_years_follows_the_date(self):
+        """A person who turns 60 matches from their birthday without a restart."""
+        person = self.env["res.partner"].create(
+            {"name": "Turns 60", "is_registrant": True, "is_group": False, "birthdate": date(1966, 3, 15)}
+        )
+        expression = "age_years(r.birthdate) >= 60"
+        with freeze_time("2026-03-14 12:00:00"):
+            self.assertFalse(self._matches(expression, person))
+        with freeze_time("2026-03-15 12:00:00"):
+            self.assertTrue(self._matches(expression, person))
+
+    def test_today_follows_the_date(self):
+        """today() is not kept from the day the expression was first translated."""
+        person = self.env["res.partner"].create(
+            {"name": "Newborn", "is_registrant": True, "is_group": False, "birthdate": date(2026, 3, 14)}
+        )
+        expression = "r.birthdate < today()"
+        with freeze_time("2026-03-14 12:00:00"):
+            self.assertFalse(self._matches(expression, person))
+        with freeze_time("2026-03-15 12:00:00"):
+            self.assertTrue(self._matches(expression, person))
+
+    def test_today_follows_the_user_timezone(self):
+        """Users whose local dates differ do not share a cached today()."""
+        translator = self.env["spp.cel.translator"]
+        with freeze_time("2026-03-14 20:00:00"):
+            plans = [
+                translator.with_context(tz=tz).translate("res.partner", "r.birthdate < today()", {})[0]
+                for tz in ("UTC", "Asia/Manila")
+            ]
+        self.assertEqual([plan.domain[0][2] for plan in plans], [date(2026, 3, 14), date(2026, 3, 15)])
+
+    def test_now_is_not_cached(self):
+        """now() is evaluated on every translation."""
+        translator = self.env["spp.cel.translator"]
+        with freeze_time("2026-03-14 12:00:00"):
+            first, _explain = translator.translate("res.partner", "r.create_date < now()", {})
+        with freeze_time("2026-03-14 13:00:00"):
+            second, _explain = translator.translate("res.partner", "r.create_date < now()", {})
+        self.assertNotEqual(first.domain, second.domain)
+
+    def test_same_day_translation_is_cached(self):
+        """The same expression is translated once per day."""
+        translator = self.env["spp.cel.translator"]
+        with freeze_time("2026-03-14 12:00:00"):
+            first = translator.translate("res.partner", "age_years(r.birthdate) >= 60", {})
+            second = translator.translate("res.partner", "age_years(r.birthdate) >= 60", {})
+        self.assertIs(first, second)
