@@ -692,12 +692,14 @@ class CelTranslator(models.AbstractModel):
                 explain = f"{fld} > today - {n}y"
             elif op == "LE":
                 # age <= n => birthdate > today - (n+1) years (still n until the next birthday)
-                domain = [(fld, ">", years_ago(n + 1))]
-                explain = f"{fld} > today - {n + 1}y"
+                next_n = int(n) + 1
+                domain = [(fld, ">", years_ago(next_n))]
+                explain = f"{fld} > today - {next_n}y"
             elif op == "GT":
                 # age > n  => birthdate <= today - (n+1) years (has turned n+1)
-                domain = [(fld, "<=", years_ago(n + 1))]
-                explain = f"{fld} <= today - {n + 1}y"
+                next_n = int(n) + 1
+                domain = [(fld, "<=", years_ago(next_n))]
+                explain = f"{fld} <= today - {next_n}y"
             elif op == "GE":
                 # age >= n => birthdate <= today - n years
                 domain = [(fld, "<=", cutoff_n)]

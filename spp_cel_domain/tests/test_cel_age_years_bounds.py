@@ -61,6 +61,19 @@ class TestCelAgeYearsBounds(TransactionCase):
                     self.assertTrue(result["valid"], result.get("error"))
                     self.assertEqual(set(result["ids"]), set(self._expected(symbol, bound).ids))
 
+    def test_quoted_bound(self):
+        """A quoted bound keeps working and selects the same people as a number."""
+        for symbol in ("<", "<=", ">", ">="):
+            with self.subTest(symbol=symbol):
+                result = self.env["spp.cel.service"].compile_expression(
+                    f'age_years(r.birthdate) {symbol} "49"',
+                    "registry_individuals",
+                    base_domain=[("id", "in", self.people.ids)],
+                    limit=len(self.people),
+                )
+                self.assertTrue(result["valid"], result.get("error"))
+                self.assertEqual(set(result["ids"]), set(self._expected(symbol, 49).ids))
+
     def test_sql_case_matches_age_years(self):
         """The SQL CASE form selects exactly the people age_years() selects."""
         self.people.flush_recordset()
