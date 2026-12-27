@@ -691,13 +691,15 @@ class CelTranslator(models.AbstractModel):
                 domain = [(fld, ">", cutoff_n)]
                 explain = f"{fld} > today - {n}y"
             elif op == "LE":
-                # age <= n => birthdate >= today - n years
-                domain = [(fld, ">=", cutoff_n)]
-                explain = f"{fld} >= today - {n}y"
+                # age <= n => birthdate > today - (n+1) years (still n until the next birthday)
+                next_n = int(n) + 1
+                domain = [(fld, ">", years_ago(next_n))]
+                explain = f"{fld} > today - {next_n}y"
             elif op == "GT":
-                # age > n  => birthdate < today - n years (older than n)
-                domain = [(fld, "<", cutoff_n)]
-                explain = f"{fld} < today - {n}y"
+                # age > n  => birthdate <= today - (n+1) years (has turned n+1)
+                next_n = int(n) + 1
+                domain = [(fld, "<=", years_ago(next_n))]
+                explain = f"{fld} <= today - {next_n}y"
             elif op == "GE":
                 # age >= n => birthdate <= today - n years
                 domain = [(fld, "<=", cutoff_n)]
@@ -1624,27 +1626,26 @@ class CelTranslator(models.AbstractModel):
 
         n = int(cmp.right.value)
         interval_n = SQL("CURRENT_DATE - INTERVAL %s", f"{n} years")
+        interval_n1 = SQL("CURRENT_DATE - INTERVAL %s", f"{n + 1} years")
 
         op = cmp.op
         if op == "LT":
             # age < n => birthdate > cutoff (younger than n)
             return SQL("%s > %s", field_sql, interval_n)
         elif op == "LE":
-            # age <= n => birthdate >= cutoff
-            return SQL("%s >= %s", field_sql, interval_n)
+            # age <= n => birthdate > cutoff_{n+1} (still n until the next birthday)
+            return SQL("%s > %s", field_sql, interval_n1)
         elif op == "GT":
-            # age > n => birthdate < cutoff (older than n)
-            return SQL("%s < %s", field_sql, interval_n)
+            # age > n => birthdate <= cutoff_{n+1} (has turned n+1)
+            return SQL("%s <= %s", field_sql, interval_n1)
         elif op == "GE":
             # age >= n => birthdate <= cutoff
             return SQL("%s <= %s", field_sql, interval_n)
         elif op == "EQ":
             # age == n => birthdate in (cutoff_{n+1}, cutoff_n]
-            interval_n1 = SQL("CURRENT_DATE - INTERVAL %s", f"{n + 1} years")
             return SQL("(%s > %s AND %s <= %s)", field_sql, interval_n1, field_sql, interval_n)
         elif op == "NE":
             # age != n => birthdate <= cutoff_{n+1} OR birthdate > cutoff_n
-            interval_n1 = SQL("CURRENT_DATE - INTERVAL %s", f"{n + 1} years")
             return SQL("(%s <= %s OR %s > %s)", field_sql, interval_n1, field_sql, interval_n)
 
         return None

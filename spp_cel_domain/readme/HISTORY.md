@@ -1,3 +1,7 @@
+### 19.0.2.1.2
+
+- fix(translator): `age_years(x) <= n` includes people aged n until their next birthday, and `age_years(x) > n` no longer matches them
+
 ### 19.0.2.1.1
 
 - fix(executor): include households with no matching memberships for `count >= 0` in SQL and when zero satisfies a Python count comparison without a base domain
