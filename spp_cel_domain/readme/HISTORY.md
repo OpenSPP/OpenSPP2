@@ -1,4 +1,4 @@
-### 19.0.2.1.2
+### 19.0.2.1.3
 
 - fix(translator): cached translations expire at the end of the day, so `age_years()` and `today()` no longer keep the date of the first evaluation until the process restarts; expressions using `now()` are not cached
 
