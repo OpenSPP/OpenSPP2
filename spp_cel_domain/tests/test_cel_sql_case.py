@@ -260,24 +260,25 @@ class TestToSqlCase(TransactionCase):
         self.assertIsNone(result)
 
     def test_age_years_less_equal(self):
-        """Test age_years(r.birthdate) <= N inverts to >= cutoff."""
+        """Test age_years(r.birthdate) <= N keeps everyone who has not turned N+1."""
         expr = 'age_years(r.birthdate) <= 17 ? "minor" : "adult"'
         result = self.translator.to_sql_case(expr, "res.partner", "p")
         self.assertIsNotNone(result)
         sql_str = self._sql_to_str(result)
-        self.assertIn("17 years", sql_str)
-        # age <= 17 => birthdate >= cutoff
-        self.assertIn(">=", sql_str)
+        # age <= 17 => birthdate > cutoff_18
+        self.assertIn("18 years", sql_str)
+        self.assertIn(">", sql_str)
+        self.assertNotIn(">=", sql_str)
 
     def test_age_years_greater_than(self):
-        """Test age_years(r.birthdate) > N inverts to < cutoff."""
+        """Test age_years(r.birthdate) > N keeps only those who have turned N+1."""
         expr = 'age_years(r.birthdate) > 59 ? "senior" : "other"'
         result = self.translator.to_sql_case(expr, "res.partner", "p")
         self.assertIsNotNone(result)
         sql_str = self._sql_to_str(result)
-        self.assertIn("59 years", sql_str)
-        # age > 59 => birthdate < cutoff
-        self.assertIn("<", sql_str)
+        # age > 59 => birthdate <= cutoff_60
+        self.assertIn("60 years", sql_str)
+        self.assertIn("<=", sql_str)
 
     def test_age_years_ne(self):
         """Test age_years(r.birthdate) != N compiles to an OR of two bounds."""

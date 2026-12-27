@@ -1,6 +1,7 @@
 # Part of OpenSPP. See LICENSE file for full copyright and licensing details.
 
 from . import common
+from . import test_cel_age_years_bounds
 from . import test_cel_area_helpers
 from . import test_cel_caching
 from . import test_cel_exceptions
