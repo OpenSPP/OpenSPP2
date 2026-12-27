@@ -1,3 +1,7 @@
+### 19.0.2.1.2
+
+- fix(translator): cached translations expire at the end of the day, so `age_years()` and `today()` no longer keep the date of the first evaluation until the process restarts; expressions using `now()` are not cached
+
 ### 19.0.2.1.1
 
 - fix(executor): include households with no matching memberships for `count >= 0` in SQL and when zero satisfies a Python count comparison without a base domain
